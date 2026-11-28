@@ -1,0 +1,2102 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>BioVision AR Mobile — Monitor Biométrico PWA</title>
+
+  <!-- =====================================================================
+       CONFIGURACIÓN PWA MÓVIL (Android Chrome / Instalación en Pantalla de Inicio)
+       ===================================================================== -->
+  <meta name="application-name" content="BioVision AR Mobile" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BioVision AR" />
+  <meta name="theme-color" content="#060b14" />
+  <meta name="description" content="Monitor biométrico móvil en Realidad Aumentada sincronizado con smartwatch en tiempo real." />
+
+  <!-- Icono SVG embebido (URL-encoded, sin base64) -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23060b14'/%3E%3Crect x='6' y='6' width='116' height='116' rx='24' fill='none' stroke='%2300f2fe' stroke-width='4'/%3E%3Cpath d='M64 98 C32 76 22 56 36 40 C46 28 60 34 64 44 C68 34 82 28 92 40 C106 56 96 76 64 98 Z' fill='%2300f2fe'/%3E%3Cpolyline points='34,62 50,62 56,46 64,78 72,56 78,62 94,62' fill='none' stroke='%23060b14' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <link
+    rel="apple-touch-icon"
+    href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23060b14'/%3E%3Cpath d='M64 98 C32 76 22 56 36 40 C46 28 60 34 64 44 C68 34 82 28 92 40 C106 56 96 76 64 98 Z' fill='%2300f2fe'/%3E%3C/svg%3E"
+  />
+  <link id="pwaManifestLink" rel="manifest" />
+
+  <!-- Tailwind CSS para arquitectura HUD responsiva -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Tipografía biomédica de alta legibilidad -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- MediaPipe Pose (Modelo Lite configurado por JS para 30+ FPS en móviles) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            hudBg: '#060b14',
+            hudCyan: '#00f2fe',
+            hudAmber: '#ffaa00',
+            hudRed: '#ff2a55',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* Bloqueo estricto de scroll y uso completo de viewport móvil dinámico (100dvh) */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #060b14;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+
+    /* Superficie translúcida Medical HUD */
+    .hud-glass {
+      background: rgba(6, 11, 20, 0.78);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(0, 242, 254, 0.24);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(0, 242, 254, 0.05);
+    }
+
+    .hud-btn {
+      transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+    }
+    .hud-btn:active {
+      transform: scale(0.95);
+    }
+
+    .safe-top {
+      padding-top: max(0.625rem, env(safe-area-inset-top));
+    }
+    .safe-bottom {
+      padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    @keyframes pulseBeacon {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .animate-beacon {
+      animation: pulseBeacon 1.3s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans antialiased">
+
+  <!-- =====================================================================
+       VISTA A: ESCÁNER BIOMÉTRICO AR PRINCIPAL (100dvh)
+       ===================================================================== -->
+  <div id="arScannerView" class="relative w-full h-[100dvh] overflow-hidden">
+
+    <!-- Flujo de video oculto que alimenta MediaPipe Pose Lite y Canvas 2D -->
+    <video id="cameraVideo" class="hidden" playsinline autoplay muted></video>
+
+    <!-- Lienzo AR a pantalla completa -->
+    <canvas id="arCanvas" class="fixed inset-0 w-full h-full block z-0"></canvas>
+
+    <!-- BARRA SUPERIOR HUD MÓVIL -->
+    <header class="fixed top-0 inset-x-0 z-20 px-2.5 sm:px-4 safe-top pointer-events-none">
+      <div class="max-w-3xl mx-auto hud-glass rounded-2xl px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto">
+
+        <!-- Identidad y Estado de Sincronización del Smartwatch -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div id="statusOrb" class="w-3 h-3 rounded-full bg-[#00f2fe] shadow-[0_0_12px_#00f2fe] animate-beacon shrink-0"></div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <h1 class="font-mono font-extrabold text-xs sm:text-sm tracking-wider text-[#00f2fe] truncate">
+                BIOVISION <span class="text-white">AR</span>
+              </h1>
+              <span id="wakeLockBadge" class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                WAKE LOCK
+              </span>
+            </div>
+            <p id="activeSourceText" class="text-[11px] font-mono text-slate-300 truncate">
+              SYNC: SIMULADOR (72 BPM)
+            </p>
+          </div>
+        </div>
+
+        <!-- Botón Principal: Abrir Panel 'Vincular Smartwatch' (3 Modos) -->
+        <button
+          id="btnOpenWatchModal"
+          type="button"
+          class="hud-btn flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[#00f2fe]/20 hover:bg-[#00f2fe]/30 border border-[#00f2fe]/60 text-[#00f2fe] font-mono text-xs font-bold shadow-[0_0_16px_rgba(0,242,254,0.2)] shrink-0"
+        >
+          <!-- Icono Smartwatch SVG -->
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="3"></rect>
+            <path d="M9 6V3h6v3"></path>
+            <path d="M9 18v3h6v-3"></path>
+            <polyline points="9 12 11 12 12 10 13 14 14 12 15 12"></polyline>
+          </svg>
+          <span>Vincular Smartwatch</span>
+        </button>
+
+      </div>
+    </header>
+
+    <!-- NOTIFICACIONES TOAST FLOTANTES -->
+    <div id="toastContainer" class="fixed top-20 inset-x-0 z-50 flex flex-col items-center gap-2 px-4 pointer-events-none"></div>
+
+    <!-- BARRA INFERIOR ERGONOMÍA MÓVIL (CONTROLES TÁCTILES + CAPTURA) -->
+    <footer class="fixed bottom-0 inset-x-0 z-20 px-2.5 sm:px-4 safe-bottom pointer-events-none">
+      <div class="max-w-3xl mx-auto hud-glass rounded-2xl p-2 flex items-center justify-between gap-1.5 pointer-events-auto">
+
+        <!-- Alternar Cámara Trasera / Frontal -->
+        <button
+          id="btnFlipCamera"
+          type="button"
+          class="hud-btn flex-1 min-h-[46px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-mono text-[10px] sm:text-xs"
+        >
+          <svg class="w-4 h-4 text-[#00f2fe]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"></path>
+            <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="m18 22-3-3 3-3"></path>
+            <path d="m6 2 3 3-3 3"></path>
+          </svg>
+          <span id="lblCameraFacing">Trasera</span>
+        </button>
+
+        <!-- Botón Silueta Demo -->
+        <button
+          id="btnSimCamera"
+          type="button"
+          class="hud-btn flex-1 min-h-[46px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-mono text-[10px] sm:text-xs"
+        >
+          <svg class="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>Silueta Demo</span>
+        </button>
+
+        <!-- Botón Anclaje Manual -->
+        <button
+          id="btnManualAnchor"
+          type="button"
+          class="hud-btn flex-1 min-h-[46px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-mono text-[10px] sm:text-xs"
+        >
+          <svg class="w-4 h-4 text-[#ffaa00]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="22" y1="12" x2="18" y2="12"></line>
+            <line x1="6" y1="12" x2="2" y2="12"></line>
+            <line x1="12" y1="6" x2="12" y2="2"></line>
+            <line x1="12" y1="22" x2="12" y2="18"></line>
+          </svg>
+          <span>Fijar HUD</span>
+        </button>
+
+        <!-- Botón Audio Pulso ECG (Web Audio API) -->
+        <button
+          id="btnAudioToggle"
+          type="button"
+          class="hud-btn min-h-[46px] min-w-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-300 font-mono text-[10px]"
+        >
+          <svg id="iconAudioOff" class="w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+          <svg id="iconAudioOn" class="w-4 h-4 text-[#00f2fe] hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+          <span>Pulso</span>
+        </button>
+
+        <!-- Botón Capturar Evidencia PNG -->
+        <button
+          id="btnCapture"
+          type="button"
+          class="hud-btn flex-1 min-h-[46px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl bg-[#00f2fe] hover:bg-cyan-300 text-[#060b14] font-mono font-extrabold text-[10px] sm:text-xs shadow-[0_0_20px_rgba(0,242,254,0.35)]"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+          <span>Capturar</span>
+        </button>
+
+      </div>
+    </footer>
+  </div>
+
+  <!-- =====================================================================
+       PANEL MODAL TÁCTIL: 'VINCULAR SMARTWATCH' (3 MODOS REALES EN EL TELÉFONO)
+       ===================================================================== -->
+  <div id="watchLinkModal" class="fixed inset-0 z-40 hidden items-end sm:items-center justify-center bg-[#060b14]/85 backdrop-blur-md p-0 sm:p-4">
+    <div class="hud-glass w-full max-w-xl rounded-t-3xl sm:rounded-3xl border border-[#00f2fe]/35 p-4 sm:p-5 flex flex-col gap-3.5 max-h-[90dvh] overflow-y-auto">
+
+      <!-- Cabecera Modal -->
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="font-mono font-extrabold text-sm sm:text-base text-[#00f2fe]">
+            VINCULAR SMARTWATCH DEL TELÉFONO
+          </h2>
+          <p class="text-xs text-slate-400">
+            Selecciona cómo recibirá los signos vitales este teléfono
+          </p>
+        </div>
+        <button id="btnCloseWatchModal" type="button" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Selector de 3 Pestañas Táctiles -->
+      <div class="grid grid-cols-3 gap-1.5 bg-slate-950/90 p-1.5 rounded-2xl border border-slate-800">
+        <button
+          type="button"
+          data-tab="bridge"
+          class="watch-tab-btn py-2.5 px-2 rounded-xl font-mono text-[11px] sm:text-xs font-bold text-center transition-all bg-[#00f2fe]/20 text-[#00f2fe] border border-[#00f2fe]/50"
+        >
+          1. Puente Teléfono
+        </button>
+        <button
+          type="button"
+          data-tab="ble"
+          class="watch-tab-btn py-2.5 px-2 rounded-xl font-mono text-[11px] sm:text-xs font-bold text-center transition-all text-slate-400 hover:text-slate-200 border border-transparent"
+        >
+          2. Bluetooth BLE
+        </button>
+        <button
+          type="button"
+          data-tab="emitter"
+          class="watch-tab-btn py-2.5 px-2 rounded-xl font-mono text-[11px] sm:text-xs font-bold text-center transition-all text-slate-400 hover:text-slate-200 border border-transparent"
+        >
+          3. Emisor / Sim
+        </button>
+      </div>
+
+      <!-- -------------------------------------------------------------------
+           PESTAÑA 1: MODO 1 — PUENTE SMARTWATCH DEL TELÉFONO (Firebase / Webhook)
+           ------------------------------------------------------------------- -->
+      <section id="tabPanelBridge" class="flex flex-col gap-3">
+        <div class="p-3 rounded-2xl bg-slate-900/75 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+          Ideal para <strong class="text-white">Galaxy Watch, Huawei, Xiaomi Mi Band, Amazfit o Wear OS</strong> conectados al teléfono mediante <em>Health Connect + MacroDroid / Tasker</em>.
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="firebaseUrlInput" class="font-mono text-[11px] uppercase tracking-wider text-slate-400">
+            URL Nodo JSON (Firebase RTDB / Webhook Live):
+          </label>
+          <input
+            id="firebaseUrlInput"
+            type="url"
+            inputmode="url"
+            placeholder="https://tu-proyecto-default-rtdb.firebaseio.com/vitals.json"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-[#00f2fe] focus:outline-none font-mono text-xs text-white"
+          />
+        </div>
+
+        <!-- Intervalo de Sondeo Configurable (500ms - 2000ms) -->
+        <div class="flex items-center justify-between gap-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
+          <span class="font-mono text-xs text-slate-300">Intervalo de lectura:</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-interval="500" class="poll-int-btn px-2.5 py-1.5 rounded-lg font-mono text-xs bg-slate-800 text-slate-300 border border-slate-700">500ms</button>
+            <button type="button" data-interval="1000" class="poll-int-btn px-2.5 py-1.5 rounded-lg font-mono text-xs bg-[#00f2fe]/20 text-[#00f2fe] border border-[#00f2fe]/50 font-bold">1000ms</button>
+            <button type="button" data-interval="2000" class="poll-int-btn px-2.5 py-1.5 rounded-lg font-mono text-xs bg-slate-800 text-slate-300 border border-slate-700">2000ms</button>
+          </div>
+        </div>
+
+        <!-- Indicador de Latencia y Estado en Vivo -->
+        <div id="bridgeStatusBox" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+          <span id="bridgeStatusLabel" class="font-mono text-xs text-slate-400">Estado: En espera de URL</span>
+          <span id="bridgeLatencyBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">-- ms</span>
+        </div>
+
+        <!-- Botones de Acción Modo 1 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            id="btnToggleBridgeSync"
+            type="button"
+            class="hud-btn py-3 px-4 rounded-xl bg-[#00f2fe] hover:bg-cyan-300 text-[#060b14] font-mono font-extrabold text-xs text-center"
+          >
+            Iniciar Sincronización Live
+          </button>
+          <button
+            id="btnCopyMacroDroidTemplate"
+            type="button"
+            class="hud-btn py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-mono font-semibold text-xs text-center"
+          >
+            Copiar plantilla JSON / Webhook para MacroDroid
+          </button>
+        </div>
+      </section>
+
+      <!-- -------------------------------------------------------------------
+           PESTAÑA 2: MODO 2 — BLUETOOTH DIRECTO (WEB BLUETOOTH API)
+           ------------------------------------------------------------------- -->
+      <section id="tabPanelBle" class="hidden flex-col gap-3">
+        <!-- Aviso automático si el navegador/WebView no soporta Web Bluetooth -->
+        <div id="bleUnsupportedAlert" class="hidden p-3.5 rounded-2xl bg-[#ffaa00]/15 border border-[#ffaa00]/50 text-xs text-amber-200 leading-relaxed">
+          <strong class="font-mono block mb-1 text-[#ffaa00]">WEB BLUETOOTH NO DISPONIBLE EN ESTE NAVEGADOR</strong>
+          Si abriste esta app dentro de un WebView o navegador sin soporte BLE, usa <strong>Google Chrome en Android (HTTPS)</strong> o selecciona el <strong>Modo 1 (Puente Teléfono)</strong> para recibir datos de tu smartwatch.
+        </div>
+
+        <div class="p-3 rounded-2xl bg-slate-900/75 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+          Enlaza directamente desde <strong>Chrome Android</strong> con smartwatches en modo transmisión FC, bandas pectorales (Polar, Garmin, Coospo) o sensores biométricos BLE (<code class="text-[#00f2fe]">0x180D</code> / <code class="text-[#00f2fe]">0x2A37</code> y <code class="text-[#00f2fe]">0x1809</code>).
+        </div>
+
+        <div class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+          <span id="bleModalStatusText" class="font-mono text-xs text-slate-300">Dispositivo BLE: Desconectado</span>
+          <span id="bleBatteryText" class="font-mono text-[11px] text-slate-400"></span>
+        </div>
+
+        <button
+          id="btnBleConnectAction"
+          type="button"
+          class="hud-btn w-full py-3.5 px-4 rounded-xl bg-[#00f2fe] hover:bg-cyan-300 text-[#060b14] font-mono font-extrabold text-xs flex items-center justify-center gap-2"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+          </svg>
+          <span id="btnBleActionLabel">Escanear y Conectar Smartwatch BLE</span>
+        </button>
+      </section>
+
+      <!-- -------------------------------------------------------------------
+           PESTAÑA 3: MODO 3 — EMISOR LOCAL (BroadcastChannel) Y SIMULADOR
+           ------------------------------------------------------------------- -->
+      <section id="tabPanelEmitter" class="hidden flex-col gap-3">
+        <div class="p-3 rounded-2xl bg-slate-900/75 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+          Transmite signos vitales en tiempo real entre pestañas del mismo teléfono mediante <code class="text-[#00f2fe]">BroadcastChannel</code> + <code class="text-[#00f2fe]">localStorage</code> o prueba escenarios clínicos instantáneos.
+        </div>
+
+        <!-- Botón para abrir la Vista Emisor Smartwatch en otra pestaña del celular -->
+        <button
+          id="btnOpenEmitterTab"
+          type="button"
+          class="hud-btn w-full py-3 px-4 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-200 font-mono font-bold text-xs flex items-center justify-center gap-2"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="6" y="6" width="12" height="12" rx="3"></rect>
+            <path d="M9 6V3h6v3"></path>
+            <path d="M9 18v3h6v-3"></path>
+          </svg>
+          <span>Abrir Vista 'Emisor Smartwatch' (2ª Pestaña)</span>
+        </button>
+
+        <!-- Presets Fisiológicos Rápidos -->
+        <div class="flex flex-col gap-1.5">
+          <span class="font-mono text-[11px] uppercase tracking-wider text-slate-400">
+            Presets Fisiológicos de Demostración:
+          </span>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              type="button"
+              data-preset="normal"
+              class="preset-sim-btn hud-btn py-2.5 px-3 rounded-xl font-mono text-xs font-bold border border-[#00f2fe]/60 bg-[#00f2fe]/20 text-[#00f2fe]"
+            >
+              Reposo (72 BPM)
+            </button>
+            <button
+              type="button"
+              data-preset="exercise"
+              class="preset-sim-btn hud-btn py-2.5 px-3 rounded-xl font-mono text-xs font-bold border border-slate-700 bg-slate-900 text-amber-300 hover:border-[#ffaa00]"
+            >
+              Ejercicio (128 BPM)
+            </button>
+            <button
+              type="button"
+              data-preset="critical"
+              class="preset-sim-btn hud-btn py-2.5 px-3 rounded-xl font-mono text-xs font-bold border border-slate-700 bg-slate-900 text-rose-400 hover:border-[#ff2a55]"
+            >
+              Alerta (152 / 88%)
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL DE VISTA PREVIA Y DESCARGA DE CAPTURA CLÍNICA PNG
+       ===================================================================== -->
+  <div id="snapshotModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#060b14]/90 backdrop-blur-md p-4">
+    <div class="hud-glass rounded-3xl max-w-md w-full p-4 flex flex-col gap-3.5 border border-[#00f2fe]/45">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="font-mono font-extrabold text-[#00f2fe] text-sm">CAPTURA BIOMÉTRICA AR</h2>
+          <p id="snapshotMetaText" class="font-mono text-[10px] text-slate-400 mt-0.5"></p>
+        </div>
+        <button id="btnCloseSnapModal" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="rounded-2xl overflow-hidden border border-slate-700 bg-black flex items-center justify-center max-h-[58dvh]">
+        <img id="snapshotPreviewImg" alt="Evidencia clínica AR" class="w-full h-auto object-contain" />
+      </div>
+
+      <div class="flex items-center gap-2.5">
+        <button
+          id="btnDownloadPng"
+          type="button"
+          class="hud-btn flex-1 py-3 px-4 rounded-xl bg-[#00f2fe] hover:bg-cyan-300 text-[#060b14] font-mono font-extrabold text-xs flex items-center justify-center gap-2"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Guardar PNG en Galería
+        </button>
+        <button
+          id="btnCloseSnapSecondary"
+          type="button"
+          class="hud-btn py-3 px-4 rounded-xl bg-slate-800 text-slate-200 font-mono text-xs"
+        >
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       VISTA B: EMISOR SMARTWATCH COMPANION (?emitter=1 EN OTRA PESTAÑA DEL MÓVIL)
+       ===================================================================== -->
+  <div id="watchEmitterView" class="hidden w-full h-[100dvh] bg-[#060b14] text-slate-100 p-4 safe-top safe-bottom flex-col justify-between overflow-y-auto">
+    <div class="max-w-md mx-auto w-full flex flex-col gap-4">
+      <div class="hud-glass rounded-2xl p-4 flex items-center justify-between">
+        <div>
+          <span class="font-mono text-[10px] uppercase tracking-widest text-[#00f2fe]">MÓDULO TRANSMISOR</span>
+          <h1 class="font-mono font-extrabold text-base text-white">EMISOR SMARTWATCH</h1>
+        </div>
+        <div class="w-3 h-3 rounded-full bg-emerald-400 animate-beacon"></div>
+      </div>
+
+      <div class="hud-glass rounded-2xl p-4 flex flex-col gap-4">
+        <div>
+          <label class="font-mono text-xs text-slate-400 block mb-1">Nombre del Reloj Vinculado:</label>
+          <input id="emWatchName" type="text" value="Galaxy Watch 7" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs text-white" />
+        </div>
+
+        <div>
+          <div class="flex justify-between font-mono text-xs mb-1">
+            <span class="text-slate-300">Frecuencia Cardíaca (BPM)</span>
+            <span id="emBpmVal" class="text-[#00f2fe] font-bold">78 BPM</span>
+          </div>
+          <input id="emBpmRange" type="range" min="45" max="185" value="78" class="w-full accent-[#00f2fe]" />
+        </div>
+
+        <div>
+          <div class="flex justify-between font-mono text-xs mb-1">
+            <span class="text-slate-300">Saturación de Oxígeno (SpO₂)</span>
+            <span id="emSpo2Val" class="text-[#00f2fe] font-bold">98 %</span>
+          </div>
+          <input id="emSpo2Range" type="range" min="82" max="100" value="98" class="w-full accent-[#00f2fe]" />
+        </div>
+
+        <div>
+          <div class="flex justify-between font-mono text-xs mb-1">
+            <span class="text-slate-300">Temperatura Corporal (°C)</span>
+            <span id="emTempVal" class="text-[#00f2fe] font-bold">36.6 °C</span>
+          </div>
+          <input id="emTempRange" type="range" min="35.0" max="40.5" step="0.1" value="36.6" class="w-full accent-[#00f2fe]" />
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 pt-1">
+          <button type="button" data-em-preset="74,98,36.6" class="em-quick-btn py-2 rounded-xl bg-slate-800 font-mono text-xs text-[#00f2fe] border border-slate-700">Reposo</button>
+          <button type="button" data-em-preset="126,95,37.3" class="em-quick-btn py-2 rounded-xl bg-slate-800 font-mono text-xs text-[#ffaa00] border border-slate-700">Cardio</button>
+          <button type="button" data-em-preset="154,88,38.4" class="em-quick-btn py-2 rounded-xl bg-slate-800 font-mono text-xs text-[#ff2a55] border border-slate-700">Crítico</button>
+        </div>
+      </div>
+
+      <p class="font-mono text-[11px] text-center text-slate-400">
+        Transmitiendo en vivo a la pestaña <strong>BioVision AR Mobile</strong> en este teléfono...
+      </p>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MOTOR PRINCIPAL: PWA, WAKE LOCK, 3 MODOS SMARTWATCH, MEDIAPIPE LITE Y HUD
+       ===================================================================== -->
+  <script>
+    /**
+     * BioVision AR Mobile — Arquitectura Técnica
+     * 1. Registro dinámico de Manifest PWA y Screen Wake Lock API
+     * 2. Motor de Datos Smartwatch de 3 Modos:
+     *    - Modo 1: Puente HTTP/Firebase RTDB con medición de latencia en vivo
+     *    - Modo 2: Web Bluetooth API (0x180D / 0x2A37 UINT8/UINT16/RR + 0x1809)
+     *    - Modo 3: BroadcastChannel + localStorage + Simulador Fisiológico
+     * 3. MediaPipe Pose Lite (modelComplexity: 0) + Suavizado EMA para 30+ FPS
+     * 4. Renderizado HUD AR Médico (#060b14, #00f2fe, #ffaa00, #ff2a55) + ECG + PNG
+     */
+
+    const SYNC_CHANNEL_NAME = 'biovision_mobile_watch_sync_v1';
+    const STORAGE_KEY_VITALS = 'biovision_live_vitals_packet';
+    const STORAGE_KEY_BRIDGE_URL = 'biovision_bridge_url';
+
+    // Paleta clínica oficial por nivel de alerta
+    const MEDICAL_PALETTE = {
+      normal: {
+        primary: '#00f2fe',
+        secondary: '#10b981',
+        glow: 'rgba(0, 242, 254, 0.42)',
+        cardBg: 'rgba(6, 11, 20, 0.80)',
+        border: 'rgba(0, 242, 254, 0.58)',
+        ecg: '#00f2fe',
+      },
+      warning: {
+        primary: '#ffaa00',
+        secondary: '#fcd34d',
+        glow: 'rgba(255, 170, 0, 0.45)',
+        cardBg: 'rgba(24, 15, 4, 0.84)',
+        border: 'rgba(255, 170, 0, 0.70)',
+        ecg: '#ffaa00',
+      },
+      critical: {
+        primary: '#ff2a55',
+        secondary: '#fb7185',
+        glow: 'rgba(255, 42, 85, 0.55)',
+        cardBg: 'rgba(28, 6, 12, 0.86)',
+        border: 'rgba(255, 42, 85, 0.80)',
+        ecg: '#ff2a55',
+      },
+    };
+
+    // Estado global reactivo
+    const state = {
+      // Cámara & Pose Lite
+      facingMode: 'environment', // Cámara trasera por defecto en celulares
+      cameraStream: null,
+      cameraReady: false,
+      simulatedCamera: false,
+      manualAnchor: false,
+      poseReady: false,
+      poseBusy: false,
+      personDetected: false,
+      lastPoseTimestamp: 0,
+
+      // Coordenadas normalizadas suavizadas (EMA)
+      emaAlpha: 0.25,
+      landmarks: {
+        leftShoulder: { x: 0.61, y: 0.37 },
+        rightShoulder: { x: 0.39, y: 0.37 },
+        leftHip: { x: 0.58, y: 0.68 },
+        rightHip: { x: 0.42, y: 0.68 },
+        sternum: { x: 0.50, y: 0.43 },
+        heart: { x: 0.55, y: 0.44 },
+      },
+
+      // Modo activo de recepción del smartwatch: 'bridge' | 'ble' | 'emitter'
+      dataMode: 'emitter',
+      sourceTag: 'SYNC: SIMULADOR',
+
+      // Modo 1: Puente HTTP / Firebase RTDB
+      bridgeUrl: '',
+      bridgeIntervalMs: 1000,
+      bridgeTimerId: null,
+      bridgeActive: false,
+
+      // Modo 2: Web Bluetooth
+      bleConnected: false,
+      bleDevice: null,
+      bleBattery: null,
+
+      // Modo 3: Emisor local / Simulador
+      simPreset: 'normal',
+      emitterActive: false,
+
+      // Signos vitales actuales
+      bpm: 72,
+      targetBpm: 72,
+      rrMs: 833,
+      spo2: 98,
+      targetSpo2: 98,
+      temp: 36.6,
+      targetTemp: 36.6,
+      severity: 'normal',
+      diagnosisText: 'ESTABLE',
+
+      // Motor ECG y pulso acústico
+      ecgPhase: 0,
+      beatScale: 1.0,
+      pulseWaves: [],
+      ecgSamples: new Array(220).fill(0),
+      ecgIndex: 0,
+      audioEnabled: false,
+      audioCtx: null,
+
+      // Wake Lock & Captura
+      wakeLockSentinel: null,
+      lastSnapshotUrl: null,
+    };
+
+    // =========================================================================
+    // 0. DETECCIÓN DE MODO EMISOR (?emitter=1) VS ESCÁNER AR PRINCIPAL
+    // =========================================================================
+    const urlParams = new URLSearchParams(window.location.search);
+    const isEmitterWindow = urlParams.get('emitter') === '1';
+
+    if (isEmitterWindow) {
+      document.getElementById('arScannerView').classList.add('hidden');
+      const emView = document.getElementById('watchEmitterView');
+      emView.classList.remove('hidden');
+      emView.classList.add('flex');
+      initWatchEmitterCompanion();
+    } else {
+      initMainArScannerApp();
+    }
+
+    // =========================================================================
+    // SUB-APLICACIÓN: VISTA 'EMISOR SMARTWATCH' (?emitter=1)
+    // =========================================================================
+    function initWatchEmitterCompanion() {
+      const bc = 'BroadcastChannel' in window ? new BroadcastChannel(SYNC_CHANNEL_NAME) : null;
+      const nameInput = document.getElementById('emWatchName');
+      const bpmRange = document.getElementById('emBpmRange');
+      const spo2Range = document.getElementById('emSpo2Range');
+      const tempRange = document.getElementById('emTempRange');
+
+      const bpmVal = document.getElementById('emBpmVal');
+      const spo2Val = document.getElementById('emSpo2Val');
+      const tempVal = document.getElementById('emTempVal');
+
+      function broadcastPacket() {
+        const packet = {
+          bpm: parseInt(bpmRange.value, 10),
+          spo2: parseInt(spo2Range.value, 10),
+          temp: parseFloat(tempRange.value),
+          watch: nameInput.value.trim() || 'Smartwatch',
+          ts: Date.now(),
+        };
+        bpmVal.textContent = `${packet.bpm} BPM`;
+        spo2Val.textContent = `${packet.spo2} %`;
+        tempVal.textContent = `${packet.temp.toFixed(1)} °C`;
+
+        if (bc) bc.postMessage(packet);
+        try {
+          localStorage.setItem(STORAGE_KEY_VITALS, JSON.stringify(packet));
+        } catch (e) {}
+      }
+
+      [nameInput, bpmRange, spo2Range, tempRange].forEach((el) => {
+        el.addEventListener('input', broadcastPacket);
+      });
+
+      document.querySelectorAll('.em-quick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [b, s, t] = btn.dataset.emPreset.split(',');
+          bpmRange.value = b;
+          spo2Range.value = s;
+          tempRange.value = t;
+          broadcastPacket();
+        });
+      });
+
+      setInterval(broadcastPacket, 800);
+      broadcastPacket();
+    }
+
+    // =========================================================================
+    // APLICACIÓN PRINCIPAL: ESCÁNER BIOMÉTRICO AR MOBILE
+    // =========================================================================
+    function initMainArScannerApp() {
+      const videoEl = document.getElementById('cameraVideo');
+      const canvasEl = document.getElementById('arCanvas');
+      const ctx = canvasEl.getContext('2d');
+
+      const statusOrb = document.getElementById('statusOrb');
+      const wakeLockBadge = document.getElementById('wakeLockBadge');
+      const activeSourceText = document.getElementById('activeSourceText');
+      const toastContainer = document.getElementById('toastContainer');
+
+      // --- 1. Registro PWA Manifest Dinámico (Sin base64) ---
+      function setupPwaManifest() {
+        try {
+          const svgIcon = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23060b14'/%3E%3Cpath d='M64 98 C32 76 22 56 36 40 C46 28 60 34 64 44 C68 34 82 28 92 40 C106 56 96 76 64 98 Z' fill='%2300f2fe'/%3E%3C/svg%3E";
+          const manifest = {
+            name: 'BioVision AR Mobile',
+            short_name: 'BioVision AR',
+            start_url: '.',
+            display: 'standalone',
+            orientation: 'portrait',
+            background_color: '#060b14',
+            theme_color: '#060b14',
+            icons: [
+              {
+                src: svgIcon,
+                sizes: '192x192',
+                type: 'image/svg+xml',
+                purpose: 'any maskable',
+              },
+            ],
+          };
+          const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+          document.getElementById('pwaManifestLink').href = URL.createObjectURL(blob);
+        } catch (e) {
+          console.warn('Manifest dinámico omitido:', e);
+        }
+      }
+
+      // --- 2. Screen Wake Lock API (Evita que la pantalla se apague en escaneo AR) ---
+      async function requestScreenWakeLock() {
+        if (!('wakeLock' in navigator)) {
+          wakeLockBadge.textContent = 'MODO ACTIVO';
+          return;
+        }
+        try {
+          state.wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockBadge.textContent = 'PANTALLA FIJA';
+          wakeLockBadge.className = 'inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0';
+          state.wakeLockSentinel.addEventListener('release', () => {
+            wakeLockBadge.textContent = 'EN ESPERA';
+          });
+        } catch (err) {
+          // Algunos navegadores exigen un toque previo del usuario
+          wakeLockBadge.textContent = 'TOCA PARA FIJAR';
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          requestScreenWakeLock();
+        }
+      });
+      window.addEventListener('pointerdown', () => {
+        if (!state.wakeLockSentinel) requestScreenWakeLock();
+      }, { once: true });
+
+      // --- Utilidad Toast (Reemplazo seguro de alert/confirm) ---
+      function showToast(msg, tone = 'info') {
+        const styles = {
+          info: 'border-[#00f2fe]/60 text-cyan-200',
+          success: 'border-emerald-400/60 text-emerald-200',
+          warning: 'border-[#ffaa00]/70 text-amber-200',
+          error: 'border-[#ff2a55]/75 text-rose-200',
+        };
+        const el = document.createElement('div');
+        el.className = `hud-glass px-3.5 py-2 rounded-2xl border text-xs font-mono shadow-2xl transition-all duration-300 ${styles[tone] || styles.info}`;
+        el.textContent = msg;
+        toastContainer.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(-6px)';
+          setTimeout(() => el.remove(), 280);
+        }, 3200);
+      }
+
+      // --- Copia al portapapeles compatible con iframes y móviles ---
+      function copyTextSafe(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        let ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (e) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      // --- Ajuste Responsivo de Canvas ---
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvasEl.width = Math.floor(window.innerWidth * dpr);
+        canvasEl.height = Math.floor(window.innerHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 150));
+
+      // =======================================================================
+      // CÁMARA TRASERA / FRONTAL Y SILUETA DEMO
+      // =======================================================================
+      const lblCameraFacing = document.getElementById('lblCameraFacing');
+      const btnSimCamera = document.getElementById('btnSimCamera');
+
+      async function startMobileCamera() {
+        if (state.simulatedCamera) return;
+        if (state.cameraStream) {
+          state.cameraStream.getTracks().forEach((t) => t.stop());
+          state.cameraStream = null;
+        }
+        state.cameraReady = false;
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Cámara no disponible. Activando Silueta Demo.', 'warning');
+          toggleSimulatedCamera(true);
+          return;
+        }
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { ideal: state.facingMode },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+          });
+          state.cameraStream = stream;
+          videoEl.srcObject = stream;
+          await videoEl.play();
+          state.cameraReady = true;
+          lblCameraFacing.textContent = state.facingMode === 'environment' ? 'Trasera' : 'Frontal';
+        } catch (err) {
+          showToast('Permiso de cámara denegado o no hallada. Usando Silueta Demo.', 'warning');
+          toggleSimulatedCamera(true);
+        }
+      }
+
+      function toggleSimulatedCamera(force = null) {
+        state.simulatedCamera = force !== null ? force : !state.simulatedCamera;
+        if (state.simulatedCamera) {
+          if (state.cameraStream) {
+            state.cameraStream.getTracks().forEach((t) => t.stop());
+            state.cameraStream = null;
+          }
+          state.cameraReady = false;
+          btnSimCamera.classList.add('border-emerald-400', 'bg-emerald-500/20', 'text-emerald-200');
+          showToast('Silueta Demo activada para pruebas sin cámara', 'success');
+        } else {
+          btnSimCamera.classList.remove('border-emerald-400', 'bg-emerald-500/20', 'text-emerald-200');
+          startMobileCamera();
+        }
+      }
+
+      // =======================================================================
+      // MEDIAPIPE POSE LITE (MODEL COMPLEXITY 0 -> 30+ FPS EN GPU MÓVIL)
+      // =======================================================================
+      let poseLite = null;
+
+      function initMediaPipePoseLite() {
+        if (typeof Pose === 'undefined') return;
+        try {
+          poseLite = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
+          });
+          // modelComplexity: 0 corresponde al modelo Lite optimizado para teléfonos móviles
+          poseLite.setOptions({
+            modelComplexity: 0,
+            smoothLandmarks: true,
+            enableSegmentation: false,
+            minDetectionConfidence: 0.52,
+            minTrackingConfidence: 0.52,
+          });
+          poseLite.onResults(handlePoseResults);
+          state.poseReady = true;
+        } catch (e) {
+          console.warn('Error cargando MediaPipe Pose Lite:', e);
+        }
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function handlePoseResults(results) {
+        state.poseBusy = false;
+        if (state.simulatedCamera) return;
+
+        const lm = results.poseLandmarks;
+        // Landmarks 11, 12 (Hombros) y 23, 24 (Caderas)
+        if (lm && lm[11] && lm[12] && (lm[11].visibility > 0.45 || lm[12].visibility > 0.45)) {
+          state.personDetected = true;
+          state.lastPoseTimestamp = performance.now();
+
+          const isFront = state.facingMode === 'user';
+          const mapX = (x) => (isFront ? 1 - x : x);
+
+          const rawLS = { x: mapX(lm[11].x), y: lm[11].y };
+          const rawRS = { x: mapX(lm[12].x), y: lm[12].y };
+          const rawLH = lm[23] && lm[23].visibility > 0.35
+            ? { x: mapX(lm[23].x), y: lm[23].y }
+            : { x: rawLS.x, y: Math.min(0.92, rawLS.y + 0.30) };
+          const rawRH = lm[24] && lm[24].visibility > 0.35
+            ? { x: mapX(lm[24].x), y: lm[24].y }
+            : { x: rawRS.x, y: Math.min(0.92, rawRS.y + 0.30) };
+
+          applySmoothedTorso(rawLS, rawRS, rawLH, rawRH);
+        } else if (performance.now() - state.lastPoseTimestamp > 600) {
+          state.personDetected = false;
+        }
+      }
+
+      function applySmoothedTorso(rawLS, rawRS, rawLH, rawRH) {
+        const a = state.emaAlpha;
+        const L = state.landmarks;
+
+        L.leftShoulder.x = lerp(L.leftShoulder.x, rawLS.x, a);
+        L.leftShoulder.y = lerp(L.leftShoulder.y, rawLS.y, a);
+        L.rightShoulder.x = lerp(L.rightShoulder.x, rawRS.x, a);
+        L.rightShoulder.y = lerp(L.rightShoulder.y, rawRS.y, a);
+
+        L.leftHip.x = lerp(L.leftHip.x, rawLH.x, a);
+        L.leftHip.y = lerp(L.leftHip.y, rawLH.y, a);
+        L.rightHip.x = lerp(L.rightHip.x, rawRH.x, a);
+        L.rightHip.y = lerp(L.rightHip.y, rawRH.y, a);
+
+        const midShoulderX = (L.leftShoulder.x + L.rightShoulder.x) * 0.5;
+        const midShoulderY = (L.leftShoulder.y + L.rightShoulder.y) * 0.5;
+        const midHipX = (L.leftHip.x + L.rightHip.x) * 0.5;
+        const midHipY = (L.leftHip.y + L.rightHip.y) * 0.5;
+
+        L.sternum.x = lerp(midShoulderX, midHipX, 0.24);
+        L.sternum.y = lerp(midShoulderY, midHipY, 0.24);
+
+        // Corazón ubicado en pecho izquierdo anatómico del sujeto
+        const vecX = L.leftShoulder.x - L.rightShoulder.x;
+        const vecY = L.leftShoulder.y - L.rightShoulder.y;
+        L.heart.x = L.sternum.x + vecX * 0.22;
+        L.heart.y = L.sternum.y + vecY * 0.22 + (midHipY - midShoulderY) * 0.05;
+      }
+
+      async function pumpPoseFrame() {
+        if (
+          !state.simulatedCamera &&
+          !state.manualAnchor &&
+          state.poseReady &&
+          poseLite &&
+          state.cameraReady &&
+          !state.poseBusy &&
+          videoEl.readyState >= 2
+        ) {
+          state.poseBusy = true;
+          try {
+            await poseLite.send({ image: videoEl });
+          } catch (e) {
+            state.poseBusy = false;
+          }
+        }
+      }
+
+      // =======================================================================
+      // EVALUACIÓN CLÍNICA (UMBRALES EXACTOS: >105 / <94 ÁMBAR, >130 / <90 ROJO)
+      // =======================================================================
+      function updateClinicalThresholds() {
+        const bpm = Math.round(state.bpm);
+        const spo2 = Math.round(state.spo2);
+
+        if (bpm > 130 || spo2 < 90) {
+          state.severity = 'critical';
+          state.diagnosisText = 'ALERTA CRÍTICA';
+        } else if (bpm > 105 || spo2 < 94) {
+          state.severity = 'warning';
+          state.diagnosisText = 'PRECAUCIÓN';
+        } else {
+          state.severity = 'normal';
+          state.diagnosisText = 'ESTABLE';
+        }
+
+        const theme = MEDICAL_PALETTE[state.severity];
+        statusOrb.style.backgroundColor = theme.primary;
+        statusOrb.style.boxShadow = `0 0 12px ${theme.primary}`;
+        activeSourceText.textContent = `${state.sourceTag} • ${bpm} BPM`;
+      }
+
+      function applyIncomingWatchVitals({ bpm, spo2, temp, watch }, sourcePrefix) {
+        if (typeof bpm === 'number' && bpm >= 30 && bpm <= 240) {
+          state.bpm = bpm;
+          state.targetBpm = bpm;
+          state.rrMs = Math.round(60000 / bpm);
+        }
+        if (typeof spo2 === 'number' && spo2 >= 60 && spo2 <= 100) {
+          state.spo2 = spo2;
+          state.targetSpo2 = spo2;
+        }
+        if (typeof temp === 'number' && temp >= 32 && temp <= 43) {
+          state.temp = Number(temp.toFixed(1));
+          state.targetTemp = state.temp;
+        }
+        const watchName = (watch || sourcePrefix || 'SMARTWATCH').toUpperCase();
+        state.sourceTag = `SYNC: ${watchName}`;
+        updateClinicalThresholds();
+      }
+
+      // =======================================================================
+      // MOTOR DE RECEPCIÓN DE DATOS DEL SMARTWATCH (3 MODOS REALES)
+      // =======================================================================
+      const firebaseUrlInput = document.getElementById('firebaseUrlInput');
+      const bridgeStatusLabel = document.getElementById('bridgeStatusLabel');
+      const bridgeLatencyBadge = document.getElementById('bridgeLatencyBadge');
+      const btnToggleBridgeSync = document.getElementById('btnToggleBridgeSync');
+      const btnCopyMacroDroidTemplate = document.getElementById('btnCopyMacroDroidTemplate');
+
+      // Cargar URL guardada previamente en el teléfono
+      try {
+        const savedUrl = localStorage.getItem(STORAGE_KEY_BRIDGE_URL);
+        if (savedUrl) firebaseUrlInput.value = savedUrl;
+      } catch (e) {}
+
+      // --- MODO 1: Puente HTTP / Firebase RTDB Polling ---
+      async function pollBridgeEndpoint() {
+        const rawUrl = firebaseUrlInput.value.trim();
+        if (!rawUrl) return;
+
+        const t0 = performance.now();
+        try {
+          const response = await fetch(rawUrl, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          const latency = Math.round(performance.now() - t0);
+
+          if (!data || typeof data !== 'object') {
+            throw new Error('JSON vacío o inválido');
+          }
+
+          state.dataMode = 'bridge';
+          applyIncomingWatchVitals(
+            {
+              bpm: Number(data.bpm ?? data.heart_rate ?? data.hr),
+              spo2: Number(data.spo2 ?? data.oxygen ?? 98),
+              temp: Number(data.temp ?? data.temperature ?? 36.6),
+              watch: data.watch || data.device || 'SMARTWATCH',
+            },
+            'SMARTWATCH'
+          );
+
+          bridgeStatusLabel.textContent = `Sincronizado (${Math.round(state.bpm)} BPM)`;
+          bridgeStatusLabel.className = 'font-mono text-xs text-emerald-300';
+          bridgeLatencyBadge.textContent = `${latency} ms`;
+        } catch (err) {
+          bridgeStatusLabel.textContent = `Error: ${err.message}`;
+          bridgeStatusLabel.className = 'font-mono text-xs text-rose-400';
+          bridgeLatencyBadge.textContent = 'ERR';
+        }
+      }
+
+      function startBridgePolling() {
+        const url = firebaseUrlInput.value.trim();
+        if (!url || !url.startsWith('http')) {
+          showToast('Ingresa una URL HTTPS válida de Firebase RTDB o Webhook JSON', 'warning');
+          return;
+        }
+        try {
+          localStorage.setItem(STORAGE_KEY_BRIDGE_URL, url);
+        } catch (e) {}
+
+        stopBridgePolling();
+        state.bridgeActive = true;
+        btnToggleBridgeSync.textContent = 'Detener Sincronización';
+        btnToggleBridgeSync.classList.remove('bg-[#00f2fe]', 'text-[#060b14]');
+        btnToggleBridgeSync.classList.add('bg-rose-500/25', 'border', 'border-rose-400', 'text-rose-200');
+
+        pollBridgeEndpoint();
+        state.bridgeTimerId = setInterval(pollBridgeEndpoint, state.bridgeIntervalMs);
+        showToast('Puente Smartwatch activado en vivo', 'success');
+      }
+
+      function stopBridgePolling() {
+        state.bridgeActive = false;
+        if (state.bridgeTimerId) {
+          clearInterval(state.bridgeTimerId);
+          state.bridgeTimerId = null;
+        }
+        btnToggleBridgeSync.textContent = 'Iniciar Sincronización Live';
+        btnToggleBridgeSync.classList.add('bg-[#00f2fe]', 'text-[#060b14]');
+        btnToggleBridgeSync.classList.remove('bg-rose-500/25', 'border', 'border-rose-400', 'text-rose-200');
+      }
+
+      btnToggleBridgeSync.addEventListener('click', () => {
+        if (state.bridgeActive) {
+          stopBridgePolling();
+          state.dataMode = 'emitter';
+          state.sourceTag = 'SYNC: SIMULADOR';
+          showToast('Sincronización HTTP detenida', 'info');
+        } else {
+          startBridgePolling();
+        }
+      });
+
+      document.querySelectorAll('.poll-int-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.bridgeIntervalMs = parseInt(btn.dataset.interval, 10);
+          document.querySelectorAll('.poll-int-btn').forEach((b) => {
+            b.className = 'poll-int-btn px-2.5 py-1.5 rounded-lg font-mono text-xs bg-slate-800 text-slate-300 border border-slate-700';
+          });
+          btn.className = 'poll-int-btn px-2.5 py-1.5 rounded-lg font-mono text-xs bg-[#00f2fe]/20 text-[#00f2fe] border border-[#00f2fe]/50 font-bold';
+          if (state.bridgeActive) startBridgePolling();
+        });
+      });
+
+      btnCopyMacroDroidTemplate.addEventListener('click', () => {
+        const targetUrl = firebaseUrlInput.value.trim() || 'https://TU-PROYECTO-default-rtdb.firebaseio.com/vitals.json';
+        const template = [
+          '=== CONFIGURACIÓN MACRODROID / TASKER (HEALTH CONNECT -> BIOVISION AR) ===',
+          `Método HTTP: PUT`,
+          `URL: ${targetUrl}`,
+          `Content-Type: application/json`,
+          `Cuerpo JSON:`,
+          `{`,
+          `  "bpm": {lv=heart_rate},`,
+          `  "spo2": 98,`,
+          `  "temp": 36.6,`,
+          `  "watch": "Galaxy Watch"`,
+          `}`,
+        ].join('\n');
+
+        if (copyTextSafe(template)) {
+          showToast('Plantilla JSON / Webhook copiada al portapapeles', 'success');
+        } else {
+          showToast('No se pudo copiar automáticamente', 'error');
+        }
+      });
+
+      // --- MODO 2: Web Bluetooth Directo (0x180D / 0x2A37 + 0x1809) ---
+      const bleUnsupportedAlert = document.getElementById('bleUnsupportedAlert');
+      const bleModalStatusText = document.getElementById('bleModalStatusText');
+      const bleBatteryText = document.getElementById('bleBatteryText');
+      const btnBleConnectAction = document.getElementById('btnBleConnectAction');
+      const btnBleActionLabel = document.getElementById('btnBleActionLabel');
+
+      if (!('bluetooth' in navigator)) {
+        bleUnsupportedAlert.classList.remove('hidden');
+      }
+
+      async function connectDirectBleWatch() {
+        if (state.bleConnected && state.bleDevice) {
+          try {
+            if (state.bleDevice.gatt.connected) state.bleDevice.gatt.disconnect();
+          } catch (e) {}
+          onBleDisconnected();
+          return;
+        }
+
+        if (!('bluetooth' in navigator)) {
+          bleUnsupportedAlert.classList.remove('hidden');
+          showToast('Usa Chrome en Android (HTTPS) o el Modo 1 Puente Teléfono', 'warning');
+          return;
+        }
+
+        try {
+          btnBleActionLabel.textContent = 'Buscando dispositivos BLE...';
+          const device = await navigator.bluetooth.requestDevice({
+            filters: [
+              { services: ['heart_rate'] },
+              { services: [0x180d] },
+            ],
+            optionalServices: ['heart_rate', 'health_thermometer', 'battery_service'],
+          });
+
+          state.bleDevice = device;
+          device.addEventListener('gattserverdisconnected', onBleDisconnected);
+
+          btnBleActionLabel.textContent = 'Enlazando GATT...';
+          const server = await device.gatt.connect();
+
+          // Servicio Heart Rate (0x180D -> 0x2A37)
+          const hrService = await server.getPrimaryService('heart_rate');
+          const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
+          await hrChar.startNotifications();
+          hrChar.addEventListener('characteristicvaluechanged', (ev) => {
+            const val = ev.target.value;
+            const flags = val.getUint8(0);
+            const isUint16 = (flags & 0x01) !== 0;
+            const hasEnergy = (flags & 0x08) !== 0;
+            const hasRR = (flags & 0x10) !== 0;
+
+            let offset = 1;
+            const hr = isUint16 ? val.getUint16(offset, true) : val.getUint8(offset);
+            offset += isUint16 ? 2 : 1;
+            if (hasEnergy) offset += 2;
+
+            if (hasRR && offset + 1 < val.byteLength) {
+              const rawRR = val.getUint16(offset, true);
+              state.rrMs = Math.round((rawRR / 1024) * 1000);
+            } else if (hr > 0) {
+              state.rrMs = Math.round(60000 / hr);
+            }
+
+            state.dataMode = 'ble';
+            applyIncomingWatchVitals(
+              { bpm: hr, watch: device.name || 'BLE WATCH' },
+              'BLE WATCH'
+            );
+          });
+
+          // Servicio Opcional Health Thermometer (0x1809 -> 0x2A1C)
+          try {
+            const tempSrv = await server.getPrimaryService('health_thermometer');
+            const tempChar = await tempSrv.getCharacteristic('temperature_measurement');
+            await tempChar.startNotifications();
+            tempChar.addEventListener('characteristicvaluechanged', (ev) => {
+              const v = ev.target.value;
+              const flags = v.getUint8(0);
+              const isF = (flags & 0x01) !== 0;
+              const raw = v.getUint32(1, true);
+              let mantissa = raw & 0x00ffffff;
+              if (mantissa & 0x00800000) mantissa |= 0xff000000;
+              const exp = raw >> 24;
+              let c = mantissa * Math.pow(10, exp);
+              if (isF) c = ((c - 32) * 5) / 9;
+              applyIncomingWatchVitals({ temp: c, watch: device.name || 'BLE WATCH' }, 'BLE WATCH');
+            });
+          } catch (e) {}
+
+          // Batería opcional (0x180F)
+          try {
+            const batSrv = await server.getPrimaryService('battery_service');
+            const batChar = await batSrv.getCharacteristic('battery_level');
+            const batVal = await batChar.readValue();
+            state.bleBattery = batVal.getUint8(0);
+            bleBatteryText.textContent = `Batería: ${state.bleBattery}%`;
+          } catch (e) {}
+
+          stopBridgePolling();
+          state.bleConnected = true;
+          state.dataMode = 'ble';
+          bleModalStatusText.textContent = `Conectado: ${device.name || 'Sensor BLE'}`;
+          bleModalStatusText.className = 'font-mono text-xs text-emerald-300';
+          btnBleActionLabel.textContent = 'Desconectar Smartwatch BLE';
+          showToast(`Smartwatch BLE conectado: ${device.name || 'Dispositivo'}`, 'success');
+        } catch (err) {
+          btnBleActionLabel.textContent = 'Escanear y Conectar Smartwatch BLE';
+          if (err.name !== 'NotFoundError') {
+            showToast(`Error BLE: ${err.message}`, 'error');
+          }
+        }
+      }
+
+      function onBleDisconnected() {
+        state.bleConnected = false;
+        state.bleDevice = null;
+        state.dataMode = 'emitter';
+        state.sourceTag = 'SYNC: SIMULADOR';
+        bleModalStatusText.textContent = 'Dispositivo BLE: Desconectado';
+        bleModalStatusText.className = 'font-mono text-xs text-slate-300';
+        bleBatteryText.textContent = '';
+        btnBleActionLabel.textContent = 'Escanear y Conectar Smartwatch BLE';
+        showToast('Dispositivo BLE desconectado', 'warning');
+      }
+
+      btnBleConnectAction.addEventListener('click', connectDirectBleWatch);
+
+      // --- MODO 3: Puente BroadcastChannel + localStorage entre pestañas del teléfono ---
+      const syncChannel = 'BroadcastChannel' in window ? new BroadcastChannel(SYNC_CHANNEL_NAME) : null;
+
+      function handleLocalBroadcastPacket(pkt) {
+        if (!pkt || typeof pkt !== 'object') return;
+        if (state.bridgeActive || state.bleConnected) return; // Priorizar fuentes externas activas
+        state.emitterActive = true;
+        state.dataMode = 'emitter';
+        applyIncomingWatchVitals(pkt, pkt.watch || 'EMISOR LOCAL');
+      }
+
+      if (syncChannel) {
+        syncChannel.onmessage = (event) => handleLocalBroadcastPacket(event.data);
+      }
+
+      window.addEventListener('storage', (event) => {
+        if (event.key === STORAGE_KEY_VITALS && event.newValue) {
+          try {
+            handleLocalBroadcastPacket(JSON.parse(event.newValue));
+          } catch (e) {}
+        }
+      });
+
+      document.getElementById('btnOpenEmitterTab').addEventListener('click', () => {
+        const emitterUrl = `${window.location.pathname}?emitter=1`;
+        window.open(emitterUrl, '_blank');
+        showToast('Vista Emisor Smartwatch abierta en nueva pestaña', 'success');
+      });
+
+      // Presets Fisiológicos (Reposo 72, Ejercicio 128, Alerta 152/88%)
+      function applyPhysiologicalPreset(preset) {
+        stopBridgePolling();
+        state.emitterActive = false;
+        state.dataMode = 'emitter';
+        state.simPreset = preset;
+
+        document.querySelectorAll('.preset-sim-btn').forEach((b) => {
+          const active = b.dataset.preset === preset;
+          b.className = 'preset-sim-btn hud-btn py-2.5 px-3 rounded-xl font-mono text-xs font-bold border ';
+          if (active && preset === 'normal') {
+            b.className += 'border-[#00f2fe]/70 bg-[#00f2fe]/20 text-[#00f2fe]';
+          } else if (active && preset === 'exercise') {
+            b.className += 'border-[#ffaa00]/70 bg-[#ffaa00]/20 text-[#ffaa00]';
+          } else if (active && preset === 'critical') {
+            b.className += 'border-[#ff2a55]/70 bg-[#ff2a55]/20 text-[#ff2a55]';
+          } else {
+            b.className += 'border-slate-700 bg-slate-900 text-slate-300';
+          }
+        });
+
+        if (preset === 'normal') {
+          state.targetBpm = 72;
+          state.targetSpo2 = 98;
+          state.targetTemp = 36.6;
+          state.sourceTag = 'SYNC: SIMULADOR';
+        } else if (preset === 'exercise') {
+          state.targetBpm = 128;
+          state.targetSpo2 = 95;
+          state.targetTemp = 37.3;
+          state.sourceTag = 'SYNC: SIMULADOR';
+        } else if (preset === 'critical') {
+          state.targetBpm = 152;
+          state.targetSpo2 = 88;
+          state.targetTemp = 38.4;
+          state.sourceTag = 'SYNC: SIMULADOR';
+        }
+      }
+
+      document.querySelectorAll('.preset-sim-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyPhysiologicalPreset(btn.dataset.preset);
+          showToast(`Preset aplicado: ${btn.textContent.trim()}`, 'info');
+        });
+      });
+
+      // =======================================================================
+      // MOTOR ECG EN VIVO Y AUDIO SINTÉTICO (WEB AUDIO API)
+      // =======================================================================
+      function playPulseBeep() {
+        if (!state.audioEnabled) return;
+        try {
+          if (!state.audioCtx) {
+            state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
+          const osc = state.audioCtx.createOscillator();
+          const gain = state.audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = state.severity === 'critical' ? 960 : 780;
+
+          const t = state.audioCtx.currentTime;
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.exponentialRampToValueAtTime(0.06, t + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+
+          osc.connect(gain);
+          gain.connect(state.audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + 0.085);
+        } catch (e) {}
+      }
+
+      function computePQRST(phase) {
+        const g = (x, mu, sig, amp) => amp * Math.exp(-0.5 * Math.pow((x - mu) / sig, 2));
+        return (
+          g(phase, 0.16, 0.032, 0.16) +
+          g(phase, 0.34, 0.010, -0.18) +
+          g(phase, 0.37, 0.011, 1.00) +
+          g(phase, 0.40, 0.012, -0.26) +
+          g(phase, 0.64, 0.048, 0.28) +
+          (Math.random() - 0.5) * 0.012
+        );
+      }
+
+      function stepPhysiology(dt, now) {
+        // Si estamos en modo simulador puro (sin bridge, sin BLE y sin emisor activo), aplicar variabilidad orgánica
+        if (!state.bridgeActive && !state.bleConnected && !state.emitterActive) {
+          const osc = Math.sin(now * 0.0013) * 1.8;
+          state.bpm += (state.targetBpm + osc - state.bpm) * 0.12;
+          state.rrMs = Math.round(60000 / Math.max(35, state.bpm));
+          state.spo2 = Math.round(state.targetSpo2);
+          state.temp = state.targetTemp;
+        }
+
+        updateClinicalThresholds();
+
+        const bps = Math.max(30, state.bpm) / 60;
+        const prevPhase = state.ecgPhase;
+        state.ecgPhase = (state.ecgPhase + bps * dt) % 1.0;
+
+        // Pico R -> dispara latido de corazón vectorial, onda expansiva y sonido opcional
+        if (prevPhase < 0.37 && state.ecgPhase >= 0.37) {
+          state.beatScale = 1.38;
+          state.pulseWaves.push({ r: 12, alpha: 0.9 });
+          playPulseBeep();
+        }
+
+        state.beatScale = lerp(state.beatScale, 1.0, 0.15);
+
+        for (let i = state.pulseWaves.length - 1; i >= 0; i--) {
+          state.pulseWaves[i].r += 66 * dt;
+          state.pulseWaves[i].alpha -= 1.4 * dt;
+          if (state.pulseWaves[i].alpha <= 0) state.pulseWaves.splice(i, 1);
+        }
+
+        state.ecgSamples[state.ecgIndex] = computePQRST(state.ecgPhase);
+        state.ecgIndex = (state.ecgIndex + 1) % state.ecgSamples.length;
+      }
+
+      // =======================================================================
+      // RENDERIZADO HUD AR EN CANVAS 2D
+      // =======================================================================
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function drawTacticalGrid(w, h, color) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        const step = 36;
+        for (let x = 0; x < w; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+        }
+        for (let y = 0; y < h; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawBackground(w, h, now) {
+        ctx.fillStyle = '#060b14';
+        ctx.fillRect(0, 0, w, h);
+
+        if (state.simulatedCamera) {
+          drawSimulatedSilhouette(w, h, now);
+          return;
+        }
+
+        if (state.cameraReady && videoEl.readyState >= 2) {
+          const vw = videoEl.videoWidth || 1280;
+          const vh = videoEl.videoHeight || 720;
+          const scale = Math.max(w / vw, h / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          const ox = (w - dw) * 0.5;
+          const oy = (h - dh) * 0.5;
+
+          ctx.save();
+          if (state.facingMode === 'user') {
+            ctx.translate(w, 0);
+            ctx.scale(-1, 1);
+          }
+          ctx.drawImage(videoEl, ox, oy, dw, dh);
+          ctx.restore();
+
+          // Viñeta oscura sutil para resaltar tipografía HUD bajo luz solar
+          const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.25, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+          vig.addColorStop(0, 'rgba(6, 11, 20, 0.06)');
+          vig.addColorStop(1, 'rgba(6, 11, 20, 0.50)');
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, w, h);
+        } else {
+          drawTacticalGrid(w, h, 'rgba(0, 242, 254, 0.06)');
+        }
+      }
+
+      function drawSimulatedSilhouette(w, h, now) {
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 25, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+        bg.addColorStop(0, '#0d1b30');
+        bg.addColorStop(1, '#060b14');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+        drawTacticalGrid(w, h, 'rgba(0, 242, 254, 0.07)');
+
+        const sway = Math.sin(now * 0.0014) * 0.015;
+        const breath = Math.sin(now * 0.0028) * 0.007;
+        const cx = 0.5 + sway;
+        const shY = 0.36 + breath;
+        const hipY = 0.69;
+        const halfSh = w < 560 ? 0.17 : 0.10;
+        const halfHip = w < 560 ? 0.12 : 0.07;
+
+        const rawLS = { x: cx + halfSh, y: shY };
+        const rawRS = { x: cx - halfSh, y: shY };
+        const rawLH = { x: cx + halfHip, y: hipY };
+        const rawRH = { x: cx - halfHip, y: hipY };
+
+        applySmoothedTorso(rawLS, rawRS, rawLH, rawRH);
+        state.personDetected = true;
+
+        const px = (nx) => nx * w;
+        const py = (ny) => ny * h;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 34, 60, 0.76)';
+        ctx.strokeStyle = 'rgba(0, 242, 254, 0.34)';
+        ctx.lineWidth = 2;
+
+        const headR = Math.min(w, h) * 0.068;
+        const headY = py(shY) - headR * 1.72;
+        ctx.beginPath();
+        ctx.arc(px(cx), headY, headR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(px(cx) - headR * 0.38, headY + headR * 0.9);
+        ctx.lineTo(px(rawRS.x) - 12, py(rawRS.y) + 8);
+        ctx.quadraticCurveTo(px(rawRS.x) - 22, py(0.54), px(rawRH.x) - 10, py(rawRH.y) + 36);
+        ctx.lineTo(px(rawLH.x) + 10, py(rawLH.y) + 36);
+        ctx.quadraticCurveTo(px(rawLH.x) + 22, py(0.54), px(rawLS.x) + 12, py(rawLS.y) + 8);
+        ctx.lineTo(px(cx) + headR * 0.38, headY + headR * 0.9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawScanningReticle(w, h, now, theme) {
+        const cx = w * 0.5;
+        const cy = h * 0.45;
+        const r = Math.min(w, h) * 0.17;
+        const rot = now * 0.0016;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = theme.primary;
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, rot + (i * Math.PI) / 2, rot + (i * Math.PI) / 2 + 0.85);
+          ctx.stroke();
+        }
+
+        const scanY = Math.sin(now * 0.003) * (r * 0.8);
+        ctx.strokeStyle = theme.glow;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.85, scanY);
+        ctx.lineTo(r * 0.85, scanY);
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 12px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('APUNTA AL TORSO DEL PACIENTE', 0, r + 26);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '400 11px "Inter", sans-serif';
+        ctx.fillText('O presiona "Silueta Demo" / "Fijar HUD"', 0, r + 44);
+        ctx.restore();
+      }
+
+      function drawBeatingHeart(x, y, scale, theme) {
+        state.pulseWaves.forEach((pw) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, pw.r, 0, Math.PI * 2);
+          ctx.strokeStyle = theme.primary;
+          ctx.globalAlpha = Math.max(0, pw.alpha);
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.shadowColor = theme.primary;
+        ctx.shadowBlur = 18;
+
+        const s = 15;
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.85);
+        ctx.bezierCurveTo(-s * 1.4, -s * 0.1, -s * 1.3, -s * 1.15, 0, -s * 0.45);
+        ctx.bezierCurveTo(s * 1.3, -s * 1.15, s * 1.4, -s * 0.1, 0, s * 0.85);
+        ctx.closePath();
+
+        const g = ctx.createLinearGradient(0, -s, 0, s);
+        g.addColorStop(0, theme.primary);
+        g.addColorStop(1, theme.secondary);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        // Trazo interno ECG dentro del corazón
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#060b14';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-7, -1);
+        ctx.lineTo(-3, -1);
+        ctx.lineTo(-1, -6);
+        ctx.lineTo(2, 4);
+        ctx.lineTo(4, -1);
+        ctx.lineTo(7, -1);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawLeaderLine(sx, sy, rect, theme) {
+        const cx = rect.x + rect.w * 0.5;
+        const cy = rect.y + rect.h * 0.5;
+        const ex = cx < sx ? rect.x + rect.w : rect.x;
+        const ey = cy;
+        const elbowX = sx + (ex - sx) * 0.45;
+
+        ctx.save();
+        ctx.strokeStyle = theme.primary;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(elbowX, ey);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = theme.primary;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawHudCard(rect, theme) {
+        ctx.save();
+        ctx.fillStyle = theme.cardBg;
+        ctx.strokeStyle = theme.border;
+        ctx.lineWidth = 1.4;
+        roundRect(rect.x, rect.y, rect.w, rect.h, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = theme.primary;
+        ctx.fillRect(rect.x + 10, rect.y, 24, 2.5);
+        ctx.restore();
+      }
+
+      function drawAnchoredVitalCards(w, h, pts, theme) {
+        const compact = w < 540;
+        const cardW = compact ? Math.min(144, w * 0.41) : 182;
+        const cardH = compact ? 66 : 76;
+        const margin = compact ? 10 : 22;
+
+        const minY = compact ? 84 : 96;
+        const maxY = h - (compact ? 148 : 162) - cardH;
+        const clampX = (x) => Math.max(margin, Math.min(w - cardW - margin, x));
+        const clampY = (y) => Math.max(minY, Math.min(maxY, y));
+        const spreadX = compact ? w * 0.25 : Math.min(250, w * 0.24);
+
+        const cBpm = {
+          x: clampX(pts.sternum.x - spreadX - cardW * 0.55),
+          y: clampY(pts.sternum.y - cardH * 0.95),
+          w: cardW,
+          h: cardH,
+        };
+        const cSpo2 = {
+          x: clampX(pts.sternum.x + spreadX - cardW * 0.45),
+          y: clampY(pts.sternum.y - cardH * 0.95),
+          w: cardW,
+          h: cardH,
+        };
+        const cTemp = {
+          x: clampX(pts.sternum.x - spreadX - cardW * 0.55),
+          y: clampY(pts.sternum.y + cardH * 0.45),
+          w: cardW,
+          h: cardH,
+        };
+        const cSync = {
+          x: clampX(pts.sternum.x + spreadX - cardW * 0.45),
+          y: clampY(pts.sternum.y + cardH * 0.45),
+          w: cardW,
+          h: cardH,
+        };
+
+        drawLeaderLine(pts.heart.x, pts.heart.y, cBpm, theme);
+        drawLeaderLine(pts.leftShoulder.x, pts.leftShoulder.y, cSpo2, theme);
+        drawLeaderLine(pts.rightShoulder.x, pts.rightShoulder.y, cTemp, theme);
+        drawLeaderLine(pts.sternum.x, pts.sternum.y, cSync, theme);
+
+        // 1. Frecuencia Cardíaca (BPM)
+        drawHudCard(cBpm, theme);
+        ctx.save();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 9.5px "JetBrains Mono", monospace';
+        ctx.fillText('FRECUENCIA (FC)', cBpm.x + 10, cBpm.y + 15);
+        ctx.fillStyle = theme.primary;
+        ctx.font = `800 ${compact ? 23 : 27}px "JetBrains Mono", monospace`;
+        ctx.fillText(`${Math.round(state.bpm)}`, cBpm.x + 10, cBpm.y + (compact ? 41 : 46));
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 10.5px "JetBrains Mono", monospace';
+        ctx.fillText('BPM', cBpm.x + (compact ? 56 : 66), cBpm.y + (compact ? 41 : 46));
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 9.5px "JetBrains Mono", monospace';
+        ctx.fillText(`RR: ${state.rrMs} ms`, cBpm.x + 10, cBpm.y + cBpm.h - 8);
+        ctx.restore();
+
+        // 2. Saturación de Oxígeno (SpO2 %)
+        drawHudCard(cSpo2, theme);
+        ctx.save();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 9.5px "JetBrains Mono", monospace';
+        ctx.fillText('OXIGENACIÓN SpO₂', cSpo2.x + 10, cSpo2.y + 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${compact ? 23 : 27}px "JetBrains Mono", monospace`;
+        ctx.fillText(`${state.spo2}%`, cSpo2.x + 10, cSpo2.y + (compact ? 41 : 46));
+
+        const bx = cSpo2.x + 10;
+        const by = cSpo2.y + cSpo2.h - 13;
+        const bw = cSpo2.w - 20;
+        const pct = Math.max(0, Math.min(1, (state.spo2 - 80) / 20));
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+        roundRect(bx, by, bw, 5, 2.5);
+        ctx.fill();
+        ctx.fillStyle = theme.primary;
+        roundRect(bx, by, bw * pct, 5, 2.5);
+        ctx.fill();
+        ctx.restore();
+
+        // 3. Temperatura (°C)
+        drawHudCard(cTemp, theme);
+        ctx.save();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 9.5px "JetBrains Mono", monospace';
+        ctx.fillText('TEMPERATURA', cTemp.x + 10, cTemp.y + 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${compact ? 21 : 25}px "JetBrains Mono", monospace`;
+        ctx.fillText(`${state.temp.toFixed(1)}°C`, cTemp.x + 10, cTemp.y + (compact ? 41 : 46));
+        ctx.fillStyle = state.temp >= 37.5 ? '#ffaa00' : '#34d399';
+        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        ctx.fillText(state.temp >= 38.0 ? 'HIPERTERMIA' : state.temp >= 37.2 ? 'FEBRÍCULA' : 'NORMOTERMIA', cTemp.x + 10, cTemp.y + cTemp.h - 8);
+        ctx.restore();
+
+        // 4. Fuente Activa del Smartwatch y Diagnóstico
+        drawHudCard(cSync, theme);
+        ctx.save();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 9.5px "JetBrains Mono", monospace';
+        ctx.fillText('ESTADO CLÍNICO', cSync.x + 10, cSync.y + 15);
+        ctx.fillStyle = theme.primary;
+        ctx.font = `800 ${compact ? 12.5 : 14}px "JetBrains Mono", monospace`;
+        ctx.fillText(state.diagnosisText, cSync.x + 10, cSync.y + (compact ? 37 : 41));
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        const shortTag = state.sourceTag.length > 18 ? state.sourceTag.slice(0, 18) + '…' : state.sourceTag;
+        ctx.fillText(shortTag, cSync.x + 10, cSync.y + cSync.h - 8);
+        ctx.restore();
+      }
+
+      function drawBottomEcgBar(w, h, theme) {
+        const compact = w < 540;
+        const boxW = Math.min(760, w - (compact ? 20 : 32));
+        const boxH = compact ? 52 : 60;
+        const boxX = (w - boxW) * 0.5;
+        const boxY = h - (compact ? 126 : 134);
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(6, 11, 20, 0.80)';
+        ctx.strokeStyle = theme.border;
+        ctx.lineWidth = 1.2;
+        roundRect(boxX, boxY, boxW, boxH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = theme.primary;
+        ctx.font = '700 9px "JetBrains Mono", monospace';
+        ctx.fillText(`ECG DERIVACIÓN II • ${state.sourceTag}`, boxX + 10, boxY + 13);
+
+        const len = state.ecgSamples.length;
+        const baseY = boxY + boxH * 0.65;
+        const amp = boxH * 0.44;
+        const stepX = (boxW - 16) / (len - 1);
+
+        ctx.strokeStyle = theme.ecg;
+        ctx.shadowColor = theme.ecg;
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        for (let i = 0; i < len; i++) {
+          const x = boxX + 8 + i * stepX;
+          const y = baseY - state.ecgSamples[i] * amp;
+          if (i === 0 || Math.abs(i - state.ecgIndex) <= 2) {
+            ctx.moveTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+
+        const cx = boxX + 8 + state.ecgIndex * stepX;
+        const cIdx = (state.ecgIndex - 1 + len) % len;
+        const cy = baseY - state.ecgSamples[cIdx] * amp;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // --- Bucle Principal de Renderizado (60 FPS) ---
+      let lastTime = performance.now();
+      function frameLoop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const theme = MEDICAL_PALETTE[state.severity];
+
+        stepPhysiology(dt, now);
+        pumpPoseFrame();
+        drawBackground(w, h, now);
+
+        const showOverlay = state.personDetected || state.manualAnchor || state.simulatedCamera;
+        if (!showOverlay) {
+          drawScanningReticle(w, h, now, theme);
+        } else {
+          if (state.manualAnchor) {
+            applySmoothedTorso(
+              { x: 0.62, y: 0.37 },
+              { x: 0.38, y: 0.37 },
+              { x: 0.59, y: 0.68 },
+              { x: 0.41, y: 0.68 }
+            );
+          }
+
+          const L = state.landmarks;
+          const pts = {
+            leftShoulder: { x: L.leftShoulder.x * w, y: L.leftShoulder.y * h },
+            rightShoulder: { x: L.rightShoulder.x * w, y: L.rightShoulder.y * h },
+            leftHip: { x: L.leftHip.x * w, y: L.leftHip.y * h },
+            rightHip: { x: L.rightHip.x * w, y: L.rightHip.y * h },
+            sternum: { x: L.sternum.x * w, y: L.sternum.y * h },
+            heart: { x: L.heart.x * w, y: L.heart.y * h },
+          };
+
+          // Malla biométrica torácica sutil
+          ctx.save();
+          ctx.strokeStyle = theme.glow;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(pts.rightShoulder.x, pts.rightShoulder.y);
+          ctx.lineTo(pts.leftShoulder.x, pts.leftShoulder.y);
+          ctx.lineTo(pts.leftHip.x, pts.leftHip.y);
+          ctx.lineTo(pts.rightHip.x, pts.rightHip.y);
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo((pts.leftShoulder.x + pts.rightShoulder.x) * 0.5, (pts.leftShoulder.y + pts.rightShoulder.y) * 0.5);
+          ctx.lineTo((pts.leftHip.x + pts.rightHip.x) * 0.5, (pts.leftHip.y + pts.rightHip.y) * 0.5);
+          ctx.stroke();
+          ctx.restore();
+
+          // Nodos articulares
+          [pts.leftShoulder, pts.rightShoulder, pts.sternum].forEach((p) => {
+            ctx.save();
+            ctx.strokeStyle = theme.primary;
+            ctx.fillStyle = theme.primary;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+
+          drawBeatingHeart(pts.heart.x, pts.heart.y, state.beatScale, theme);
+          drawAnchoredVitalCards(w, h, pts, theme);
+        }
+
+        drawBottomEcgBar(w, h, theme);
+        requestAnimationFrame(frameLoop);
+      }
+
+      // =======================================================================
+      // CAPTURA CLÍNICA PNG EN ALTA RESOLUCIÓN
+      // =======================================================================
+      const snapshotModal = document.getElementById('snapshotModal');
+      const snapshotPreviewImg = document.getElementById('snapshotPreviewImg');
+      const snapshotMetaText = document.getElementById('snapshotMetaText');
+
+      function captureClinicalPng() {
+        try {
+          const out = document.createElement('canvas');
+          out.width = canvasEl.width;
+          out.height = canvasEl.height;
+          const oCtx = out.getContext('2d');
+          oCtx.drawImage(canvasEl, 0, 0);
+
+          const stampStr = new Date().toLocaleString('es-MX', {
+            dateStyle: 'short',
+            timeStyle: 'medium',
+          });
+          const w = out.width;
+          const h = out.height;
+          const barH = Math.max(42, Math.round(h * 0.052));
+
+          oCtx.fillStyle = 'rgba(6, 11, 20, 0.90)';
+          oCtx.fillRect(0, 0, w, barH);
+          oCtx.fillRect(0, h - barH, w, barH);
+
+          const fs = Math.max(12, Math.round(barH * 0.34));
+          oCtx.fillStyle = '#00f2fe';
+          oCtx.font = `700 ${fs}px "JetBrains Mono", monospace`;
+          oCtx.fillText(`BIOVISION AR MOBILE • ${stampStr} • ${state.sourceTag}`, 16, barH * 0.64);
+
+          oCtx.fillStyle = '#f8fafc';
+          const vitalsLine = `FC: ${Math.round(state.bpm)} BPM | SpO2: ${state.spo2}% | TEMP: ${state.temp.toFixed(1)}°C | ${state.diagnosisText}`;
+          oCtx.fillText(vitalsLine, 16, h - barH * 0.36);
+
+          const dataUrl = out.toDataURL('image/png');
+          state.lastSnapshotUrl = dataUrl;
+          snapshotPreviewImg.src = dataUrl;
+          snapshotMetaText.textContent = `${stampStr} • ${state.sourceTag}`;
+          snapshotModal.classList.remove('hidden');
+          snapshotModal.classList.add('flex');
+          showToast('Evidencia biométrica capturada', 'success');
+        } catch (err) {
+          showToast('Error al generar captura PNG', 'error');
+        }
+      }
+
+      document.getElementById('btnDownloadPng').addEventListener('click', () => {
+        if (!state.lastSnapshotUrl) return;
+        const a = document.createElement('a');
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        a.download = `BioVision_Mobile_${ts}.png`;
+        a.href = state.lastSnapshotUrl;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('Imagen PNG guardada en descargas/galería', 'success');
+      });
+
+      const closeSnap = () => {
+        snapshotModal.classList.add('hidden');
+        snapshotModal.classList.remove('flex');
+      };
+      document.getElementById('btnCloseSnapModal').addEventListener('click', closeSnap);
+      document.getElementById('btnCloseSnapSecondary').addEventListener('click', closeSnap);
+
+      // =======================================================================
+      // NAVEGACIÓN DE PESTAÑAS DEL MODAL 'VINCULAR SMARTWATCH' Y BOTONES HUD
+      // =======================================================================
+      const watchLinkModal = document.getElementById('watchLinkModal');
+      const tabPanels = {
+        bridge: document.getElementById('tabPanelBridge'),
+        ble: document.getElementById('tabPanelBle'),
+        emitter: document.getElementById('tabPanelEmitter'),
+      };
+
+      document.querySelectorAll('.watch-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.tab;
+          document.querySelectorAll('.watch-tab-btn').forEach((b) => {
+            b.className = 'watch-tab-btn py-2.5 px-2 rounded-xl font-mono text-[11px] sm:text-xs font-bold text-center transition-all text-slate-400 hover:text-slate-200 border border-transparent';
+          });
+          btn.className = 'watch-tab-btn py-2.5 px-2 rounded-xl font-mono text-[11px] sm:text-xs font-bold text-center transition-all bg-[#00f2fe]/20 text-[#00f2fe] border border-[#00f2fe]/50';
+
+          Object.entries(tabPanels).forEach(([key, panel]) => {
+            if (key === target) {
+              panel.classList.remove('hidden');
+              panel.classList.add('flex');
+            } else {
+              panel.classList.add('hidden');
+              panel.classList.remove('flex');
+            }
+          });
+        });
+      });
+
+      document.getElementById('btnOpenWatchModal').addEventListener('click', () => {
+        watchLinkModal.classList.remove('hidden');
+        watchLinkModal.classList.add('flex');
+      });
+      document.getElementById('btnCloseWatchModal').addEventListener('click', () => {
+        watchLinkModal.classList.add('hidden');
+        watchLinkModal.classList.remove('flex');
+      });
+
+      document.getElementById('btnFlipCamera').addEventListener('click', () => {
+        if (state.simulatedCamera) toggleSimulatedCamera(false);
+        state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+        lblCameraFacing.textContent = state.facingMode === 'environment' ? 'Trasera' : 'Frontal';
+        startMobileCamera();
+      });
+
+      btnSimCamera.addEventListener('click', () => toggleSimulatedCamera());
+
+      const btnManualAnchor = document.getElementById('btnManualAnchor');
+      btnManualAnchor.addEventListener('click', () => {
+        state.manualAnchor = !state.manualAnchor;
+        if (state.manualAnchor) {
+          btnManualAnchor.classList.add('border-[#ffaa00]', 'bg-[#ffaa00]/20', 'text-amber-200');
+          showToast('HUD fijado manualmente en pantalla', 'info');
+        } else {
+          btnManualAnchor.classList.remove('border-[#ffaa00]', 'bg-[#ffaa00]/20', 'text-amber-200');
+          showToast('Rastreo corporal automático activo', 'info');
+        }
+      });
+
+      const iconAudioOff = document.getElementById('iconAudioOff');
+      const iconAudioOn = document.getElementById('iconAudioOn');
+      document.getElementById('btnAudioToggle').addEventListener('click', () => {
+        state.audioEnabled = !state.audioEnabled;
+        iconAudioOff.classList.toggle('hidden', state.audioEnabled);
+        iconAudioOn.classList.toggle('hidden', !state.audioEnabled);
+        showToast(state.audioEnabled ? 'Pulso acústico activado' : 'Pulso acústico silenciado', 'info');
+      });
+
+      document.getElementById('btnCapture').addEventListener('click', captureClinicalPng);
+
+      // Arranque completo al cargar la aplicación móvil
+      window.addEventListener('load', () => {
+        setupPwaManifest();
+        resizeCanvas();
+        requestScreenWakeLock();
+        applyPhysiologicalPreset('normal');
+        initMediaPipePoseLite();
+        startMobileCamera();
+        requestAnimationFrame(frameLoop);
+      });
+    }
+  </script>
+</body>
+</html>
