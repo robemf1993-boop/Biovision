@@ -1,0 +1,4057 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>BioVision AR Ultra · CJR SafeOps 4.0 (Fluido, Anti-Falsas Alarmas & Vista Limpia)</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Tipografías biomédicas -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- TensorFlow.js + MoveNet MultiPose Lightning -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js" crossorigin="anonymous"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            hudBg: '#030712',
+            hudCyan: '#00f0ff',
+            hudEmerald: '#10b981',
+            hudAmber: '#f59e0b',
+            hudRed: '#ef4444',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #030712;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+
+    .hud-glass {
+      background: rgba(6, 13, 26, 0.86);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(0, 240, 255, 0.24);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+    }
+
+    .hud-btn {
+      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .hud-btn:active {
+      transform: scale(0.96);
+    }
+
+    .safe-top { padding-top: max(0.45rem, env(safe-area-inset-top)); }
+    .safe-bottom { padding-bottom: max(0.45rem, env(safe-area-inset-bottom)); }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="text-slate-100 font-sans antialiased">
+
+  <div id="mainAppContainer" class="relative w-full h-[100dvh] overflow-hidden flex flex-col">
+
+    <!-- Fuentes ocultas de video -->
+    <video id="cameraVideo" class="hidden" playsinline autoplay muted></video>
+    <img id="wifiStreamImg" class="hidden" alt="Stream Wi-Fi / IP" />
+
+    <!-- Lienzo AR a pantalla completa -->
+    <canvas id="arCanvas" class="fixed inset-0 w-full h-full block z-0 cursor-crosshair"></canvas>
+
+    <!-- BOTÓN FLOTANTE CUANDO EL HUD ESTÁ MINIMIZADO (VISTA LIMPIA DE CÁMARA) -->
+    <div id="minimizedHudPill" class="hidden fixed top-3 right-3 z-40 flex items-center gap-2">
+      <div id="miniLiveClock" class="px-2.5 py-1.5 rounded-xl hud-glass font-mono text-xs font-bold text-cyan-300">
+        --:--:--
+      </div>
+      <button
+        id="btnRestoreHud"
+        type="button"
+        class="hud-btn px-3.5 py-2 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono text-xs font-extrabold shadow-lg flex items-center gap-1.5"
+      >
+        <span>👁️ Mostrar Opciones</span>
+      </button>
+    </div>
+
+    <!-- -------------------------------------------------------------------
+         BARRA SUPERIOR HUD (COMPLETA)
+         ------------------------------------------------------------------- -->
+    <header id="mainHudHeader" class="fixed top-0 inset-x-0 z-30 px-2.5 sm:px-4 safe-top pointer-events-none">
+      <div class="max-w-7xl mx-auto flex flex-col gap-1.5">
+
+        <!-- Fila 1: Identidad + Estado IA + Firebase + Hora + Minimizar -->
+        <div class="hud-glass rounded-2xl px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="globalStatusOrb" class="w-3 h-3 rounded-full bg-[#10b981] shrink-0"></div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h1 class="font-mono font-extrabold text-xs sm:text-sm tracking-wider text-[#00f0ff] truncate">
+                  BIOVISION <span class="text-white">AR</span> <span class="text-emerald-400">SAFEOPS</span>
+                </h1>
+                <span id="modelStatusBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                  Iniciando IA...
+                </span>
+                <span id="fpsBadge" class="hidden lg:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-900/90 text-emerald-300 border border-slate-700">
+                  -- FPS
+                </span>
+              </div>
+              <p id="headerSummaryText" class="text-[10px] sm:text-[11px] font-mono text-slate-400 truncate">
+                Cuarto 1 • 0 cuerpos • 0 BLE
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              id="firebaseBadge"
+              type="button"
+              class="hud-btn hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-300 font-mono text-[10px] sm:text-xs font-bold"
+            >
+              FIREBASE: LOCAL
+            </button>
+
+            <div
+              id="liveClock"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700/90 font-mono text-[11px] sm:text-xs font-bold text-cyan-300 shrink-0"
+            >
+              --:--:--
+            </div>
+
+            <button
+              id="btnOpenRoomsModal"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 sm:px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-200 font-mono text-xs font-bold"
+            >
+              + Cuartos
+            </button>
+
+            <button
+              id="btnOpenDrawer"
+              type="button"
+              class="hud-btn flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 py-2 rounded-xl bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 border border-[#00f0ff]/60 text-[#00f0ff] font-mono text-xs font-bold"
+            >
+              <span>Sujetos & BLE</span>
+              <span id="drawerCountBadge" class="px-1.5 py-0.5 rounded-md bg-[#030712] text-white text-[10px] border border-cyan-500/40">
+                0
+              </span>
+            </button>
+
+            <!-- BOTÓN PARA MINIMIZAR OPCIONES Y DEJAR LIBRE LA CÁMARA -->
+            <button
+              id="btnMinimizeHud"
+              type="button"
+              title="Ocultar barras de opciones para ver la cámara completa"
+              class="hud-btn px-2.5 py-1.5 sm:px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-mono text-xs font-bold"
+            >
+              👁️ Minimizar
+            </button>
+          </div>
+        </div>
+
+        <!-- Fila 2: Navegación de las 4 Vistas -->
+        <nav class="hud-glass rounded-xl px-2 py-1 flex items-center gap-1 overflow-x-auto no-scrollbar pointer-events-auto">
+          <button
+            type="button"
+            data-nav-tab="visor"
+            class="nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-bold bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/50 whitespace-nowrap"
+          >
+            1. Visor AR (Multi-Cuarto)
+          </button>
+          <button
+            type="button"
+            data-nav-tab="emisor"
+            class="nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-semibold text-slate-300 hover:bg-slate-800/80 border border-transparent whitespace-nowrap"
+          >
+            2. Emisor Smartwatch / Puente Móvil
+          </button>
+          <button
+            type="button"
+            data-nav-tab="monitor"
+            class="nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-semibold text-slate-300 hover:bg-slate-800/80 border border-transparent whitespace-nowrap"
+          >
+            3. Monitor Central & Cuartos
+          </button>
+          <button
+            type="button"
+            data-nav-tab="bitacora"
+            class="nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-semibold text-slate-300 hover:bg-slate-800/80 border border-transparent whitespace-nowrap"
+          >
+            4. Bitácora & Evidencias PNG (<span id="logCount">0</span>)
+          </button>
+        </nav>
+
+        <!-- Fila 3: Selector Rápido de Cuartos -->
+        <div id="roomQuickSwitcherBar" class="hud-glass rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pointer-events-auto">
+          <div class="flex items-center gap-1.5 shrink-0" id="roomTabsContainer"></div>
+          <div class="flex items-center gap-2 shrink-0 font-mono text-[10px] sm:text-[11px]">
+            <span id="activeRoomCamBadge" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300">
+              Cámara: Webcam Local
+            </span>
+            <span id="activeRoomOtBadge" class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold">
+              Req: OT-LOTO-AT
+            </span>
+          </div>
+        </div>
+
+        <!-- Banner Modo Enlace por Mano Arriba -->
+        <div id="gesturePairBanner" class="hidden hud-glass rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 pointer-events-auto border-2 border-[#00f0ff] bg-cyan-950/90">
+          <span id="gesturePairText" class="font-mono text-xs font-extrabold text-cyan-100 truncate">
+            MODO ENLACE VISUAL: Levanta la mano con el brazalete frente a la cámara...
+          </span>
+          <button id="btnCancelGesturePair" type="button" class="px-2.5 py-1 rounded-lg bg-slate-900 text-slate-200 font-mono text-xs font-bold shrink-0">
+            Cancelar
+          </button>
+        </div>
+
+        <!-- Banner Alerta de Cruce -->
+        <div id="crossingAlertBanner" class="hidden hud-glass rounded-2xl px-3.5 py-1 flex items-center justify-center gap-2 pointer-events-none border border-emerald-400/70 bg-emerald-950/80">
+          <span class="font-mono text-[11px] font-extrabold tracking-wider text-emerald-200">
+            CRUCE DETECTADO • BLOQUEO RE-ID ACTIVO
+          </span>
+        </div>
+
+        <!-- Barra Contextual Flotante al tocar un cuerpo -->
+        <div id="selectedSubjectBar" class="hidden hud-glass rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 pointer-events-auto border border-cyan-400/50">
+          <div class="flex items-center gap-2 min-w-0 flex-wrap">
+            <span id="selBarCode" class="px-2 py-0.5 rounded-lg bg-[#00f0ff]/20 border border-[#00f0ff]/60 font-mono text-xs font-extrabold text-[#00f0ff]">
+              SUJETO #01
+            </span>
+            <input
+              id="selBarNameInput"
+              type="text"
+              maxlength="20"
+              placeholder="Nombre sujeto..."
+              class="w-28 sm:w-36 px-2 py-1 rounded-lg bg-slate-950/90 border border-slate-700 focus:border-[#00f0ff] focus:outline-none font-mono text-xs text-white"
+            />
+            <span id="selBarBleTag" class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-cyan-300">
+              ⌚ Sin brazalete
+            </span>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button
+              id="btnSelToggleOt"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-mono text-[11px] font-bold"
+            >
+              🟢 OT: Actualizada
+            </button>
+
+            <button
+              id="btnSelToggleDocs"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-mono text-[11px] font-bold"
+            >
+              🟢 Docs: En Regla
+            </button>
+
+            <button
+              id="btnSelLockIdentity"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-cyan-200 font-mono text-[11px] font-bold"
+            >
+              <span id="btnSelLockText">🔒 Bloquear Re-ID</span>
+            </button>
+
+            <button
+              id="btnSelFocus4Cards"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-mono text-[11px] font-bold"
+            >
+              4-Tarjetas
+            </button>
+
+            <button
+              id="btnSelToggleManDown"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-rose-200 font-mono text-[11px] font-bold"
+            >
+              Hombre Caído
+            </button>
+
+            <button
+              id="btnSelLinkBle"
+              type="button"
+              class="hud-btn px-2.5 py-1.5 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono text-[11px] font-extrabold"
+            >
+              + BLE
+            </button>
+
+            <button id="btnCloseSelBar" type="button" class="p-1.5 rounded-lg bg-slate-900 text-slate-400 hover:text-white">
+              ✕
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </header>
+
+    <!-- ALERTA CRÍTICA DE HOMBRE CAÍDO (SIEMPRE VISIBLE INCLUSO CON HUD MINIMIZADO) -->
+    <div id="manDownAlertBanner" class="hidden fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[640px] z-40 hud-glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 border-2 border-rose-500 bg-rose-950/95 shadow-2xl">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-3 h-3 rounded-full bg-rose-500 animate-ping shrink-0"></span>
+        <span id="manDownAlertText" class="font-mono text-xs sm:text-sm font-extrabold text-white truncate">
+          ALERTA CRÍTICA: HOMBRE CAÍDO DETECTADO
+        </span>
+      </div>
+      <button
+        id="btnAcknowledgeManDown"
+        type="button"
+        class="hud-btn px-3 py-1 rounded-xl bg-white text-rose-950 font-mono text-xs font-extrabold shrink-0"
+      >
+        Confirmar Atención
+      </button>
+    </div>
+
+    <!-- NOTIFICACIONES TOAST (MÁXIMO 2 SIMULTÁNEOS, SIN SATURACIÓN) -->
+    <div id="toastContainer" class="fixed top-36 right-3 z-50 flex flex-col items-end gap-1.5 max-w-xs pointer-events-none"></div>
+
+    <!-- -------------------------------------------------------------------
+         VISTA 1 FOOTER: OSCILOSCOPIO ECG MULTI-CANAL + CONTROLES DE ESCENA
+         ------------------------------------------------------------------- -->
+    <footer id="visorFooter" class="fixed bottom-0 inset-x-0 z-20 px-2.5 sm:px-4 safe-bottom pointer-events-none">
+      <div class="max-w-6xl mx-auto flex flex-col gap-2 pointer-events-auto">
+
+        <!-- Osciloscopio ECG Derivación II Multi-Canal -->
+        <div class="hud-glass rounded-2xl p-2 sm:p-2.5 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span class="font-mono text-[10px] sm:text-xs font-bold text-cyan-300">
+                DERIVACIÓN II • OSCILOSCOPIO ECG EN VIVO
+              </span>
+            </div>
+            <div id="ecgChannelTabs" class="flex items-center gap-1 shrink-0"></div>
+          </div>
+          <canvas id="ecgMultiCanvas" class="w-full h-11 sm:h-12 rounded-xl bg-[#020612]/90 border border-slate-800/90 block"></canvas>
+        </div>
+
+        <!-- Barra de Herramientas Táctiles Inferiores -->
+        <div class="hud-glass rounded-2xl p-2 flex items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+
+          <button
+            id="btnFlipCamera"
+            type="button"
+            class="hud-btn min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-[10px] sm:text-xs font-mono shrink-0"
+          >
+            Voltear Webcam
+          </button>
+
+          <!-- Interruptor Anti-Falsas Alarmas para Personal Sentado -->
+          <button
+            id="btnToggleAutoFall"
+            type="button"
+            title="Activa o pausa la detección automática de caídas por cámara cuando hay personal sentado en mesas"
+            class="hud-btn min-h-[42px] px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-[10px] sm:text-xs font-mono font-bold shrink-0"
+          >
+            Auto-Caída IA: ON
+          </button>
+
+          <!-- Grupo Silueta Demo Multi-Sujeto + Cruce + Hombre Caído -->
+          <div class="flex items-center gap-1 bg-slate-900/85 border border-slate-700/80 rounded-xl p-1 min-h-[42px] shrink-0">
+            <button
+              id="btnToggleDemoMode"
+              type="button"
+              class="hud-btn h-full flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-mono font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <span>Silueta Demo</span>
+            </button>
+            <div class="flex items-center gap-0.5 shrink-0">
+              <button type="button" data-demo-count="1" class="demo-count-btn w-6 h-7 rounded-md font-mono text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700">1</button>
+              <button type="button" data-demo-count="2" class="demo-count-btn w-6 h-7 rounded-md font-mono text-[11px] font-bold bg-emerald-500/25 text-emerald-300 border border-emerald-400/60">2</button>
+              <button type="button" data-demo-count="3" class="demo-count-btn w-6 h-7 rounded-md font-mono text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700">3</button>
+            </div>
+            <button
+              id="btnSimCrossing"
+              type="button"
+              class="hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 shrink-0"
+            >
+              Cruce
+            </button>
+            <button
+              id="btnSimManDown"
+              type="button"
+              class="hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 shrink-0"
+            >
+              Hombre Caído
+            </button>
+          </div>
+
+          <button
+            id="btnManualAnchor"
+            type="button"
+            class="hud-btn min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-[10px] sm:text-xs font-mono shrink-0"
+          >
+            Anclaje Manual
+          </button>
+
+          <button
+            id="btnAudioToggle"
+            type="button"
+            class="hud-btn min-h-[42px] px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-slate-300 text-[10px] sm:text-xs font-mono flex items-center justify-center gap-1 shrink-0"
+          >
+            <svg id="iconAudioOff" class="w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+            <svg id="iconAudioOn" class="w-4 h-4 text-[#00f0ff] hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+          </button>
+
+          <button
+            id="btnCapture"
+            type="button"
+            class="hud-btn flex-1 min-w-[110px] min-h-[42px] flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-gradient-to-r from-[#00f0ff] to-emerald-400 hover:brightness-110 text-[#030712] font-mono font-extrabold text-[10px] sm:text-xs shrink-0"
+          >
+            <span>Capturar PNG</span>
+          </button>
+
+        </div>
+      </div>
+    </footer>
+
+    <!-- ===================================================================
+         PESTAÑA 2: EMISOR SMARTWATCH / PUENTE MÓVIL + VALIDACIÓN OT/DOCS
+         =================================================================== -->
+    <section id="tabPanel-emisor" class="hidden fixed inset-x-0 top-28 bottom-0 z-20 overflow-y-auto px-3 sm:px-6 pb-8 bg-[#030712]/95">
+      <div class="max-w-2xl mx-auto hud-glass rounded-3xl p-5 flex flex-col gap-4 border border-cyan-500/35 mt-2">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <span class="font-mono text-[10px] uppercase tracking-widest text-emerald-400">
+              TELEMETRÍA RELOJ / PUENTE MÓVIL & DOCUMENTACIÓN OT
+            </span>
+            <h2 class="font-mono font-extrabold text-base sm:text-lg text-white">
+              2. Emisor Smartwatch / Baliza de Campo
+            </h2>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Sujeto / Silueta Destino</label>
+            <select id="emSubjectSelect" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs text-[#00f0ff]">
+              <option value="1">SUJETO #01 · Ing. R. Matus</option>
+              <option value="2">SUJETO #02 · Téc. L. Chapol</option>
+              <option value="3">SUJETO #03 · Téc. G. Hernández</option>
+              <option value="4">SUJETO #04</option>
+              <option value="5">SUJETO #05</option>
+              <option value="6">SUJETO #06</option>
+            </select>
+          </div>
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Cuarto Asignado</label>
+            <select id="emRoomAssignSelect" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs text-white"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/90 p-3.5 rounded-2xl border border-slate-800">
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Código Permiso OT</label>
+            <select id="emPermitSelect" class="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-white">
+              <option value="OT-LOTO-AT">OT-LOTO-AT · Alta Tensión</option>
+              <option value="OT-ALTURA-01">OT-ALTURA-01 · Altura</option>
+              <option value="OT-PTAR-EC">OT-PTAR-EC · Espacio Confinado</option>
+              <option value="OT-MANTTO-GEN">OT-MANTTO-GEN · Mantenimiento</option>
+            </select>
+          </div>
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Vigencia Permiso OT</label>
+            <select id="emOtStatusSelect" class="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-emerald-300 font-bold">
+              <option value="true">🟢 OT ACTUALIZADA</option>
+              <option value="false">🟠 OT DESACTUALIZADA</option>
+            </select>
+          </div>
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Documentación (DC-3 / Aptitud)</label>
+            <select id="emDocsStatusSelect" class="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-emerald-300 font-bold">
+              <option value="true">🟢 EN REGLA</option>
+              <option value="false">🟠 DESACTUALIZADA</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/80 p-3.5 rounded-2xl border border-slate-800">
+          <div>
+            <div class="flex justify-between font-mono text-xs mb-1">
+              <span class="text-slate-400">Pulso (BPM)</span>
+              <span id="emBpmVal" class="text-[#00f0ff] font-bold">78 BPM</span>
+            </div>
+            <input id="emBpmRange" type="range" min="40" max="195" value="78" class="w-full accent-[#00f0ff]" />
+          </div>
+          <div>
+            <div class="flex justify-between font-mono text-xs mb-1">
+              <span class="text-slate-400">SpO₂ (%)</span>
+              <span id="emSpo2Val" class="text-emerald-400 font-bold">98 %</span>
+            </div>
+            <input id="emSpo2Range" type="range" min="80" max="100" value="98" class="w-full accent-emerald-400" />
+          </div>
+          <div>
+            <div class="flex justify-between font-mono text-xs mb-1">
+              <span class="text-slate-400">Temp (°C)</span>
+              <span id="emTempVal" class="text-amber-300 font-bold">36.6 °C</span>
+            </div>
+            <input id="emTempRange" type="range" min="35.0" max="40.5" step="0.1" value="36.6" class="w-full accent-amber-400" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            id="btnSendEmitterTelemetry"
+            type="button"
+            class="hud-btn py-3 px-4 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono font-extrabold text-xs"
+          >
+            Transmitir Datos & Permiso OT
+          </button>
+          <button
+            id="btnEnableAccelerometer"
+            type="button"
+            class="hud-btn py-3 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 font-mono font-bold text-xs"
+          >
+            Activar Acelerómetro Caídas + GPS
+          </button>
+        </div>
+
+        <button
+          id="btnTriggerEmitterManDown"
+          type="button"
+          class="hud-btn w-full py-4 rounded-2xl bg-rose-600 hover:bg-rose-500 border-2 border-rose-300 text-white font-mono font-extrabold text-sm tracking-wide"
+        >
+          ALERTA SOS / HOMBRE CAÍDO INMEDIATA
+        </button>
+
+        <p id="emitterStatusFeedback" class="font-mono text-xs text-cyan-300 text-center"></p>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         PESTAÑA 3: MONITOR CENTRAL & ORGANIZACIÓN DE CUARTOS
+         =================================================================== -->
+    <section id="tabPanel-monitor" class="hidden fixed inset-x-0 top-28 bottom-0 z-20 overflow-y-auto px-3 sm:px-6 pb-8 bg-[#030712]/95">
+      <div class="max-w-6xl mx-auto flex flex-col gap-4 mt-2">
+        <div class="hud-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="font-mono text-[10px] uppercase tracking-wider text-emerald-400">SUPERVISIÓN MULTI-CUARTO Y CUMPLIMIENTO OT</span>
+            <h2 class="font-mono font-extrabold text-sm sm:text-base text-white">3. Monitor Central de Habitaciones & Personal</h2>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              id="btnMonitorOpenRooms"
+              type="button"
+              class="hud-btn px-3.5 py-2 rounded-xl bg-emerald-500 text-[#030712] font-mono text-xs font-extrabold"
+            >
+              + Agregar / Configurar Cuarto
+            </button>
+            <button
+              id="btnResetAllVitals"
+              type="button"
+              class="hud-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 font-mono text-xs text-slate-200"
+            >
+              Restablecer Turno
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="hud-glass rounded-2xl p-4">
+            <div class="font-mono text-[11px] text-slate-400 uppercase">Cuartos Activos</div>
+            <div id="kpiRoomsCount" class="font-mono text-2xl sm:text-3xl font-extrabold text-[#00f0ff] mt-1">2</div>
+            <div id="kpiZoneSub" class="font-mono text-[11px] text-cyan-300 mt-1 truncate">Cuarto 1 · Subestación</div>
+          </div>
+          <div class="hud-glass rounded-2xl p-4">
+            <div class="font-mono text-[11px] text-slate-400 uppercase">Personal en Regla (Verde)</div>
+            <div id="kpiGreenCount" class="font-mono text-2xl sm:text-3xl font-extrabold text-emerald-400 mt-1">0</div>
+            <div class="font-mono text-[11px] text-emerald-300 mt-1">OT y Docs actualizadas</div>
+          </div>
+          <div class="hud-glass rounded-2xl p-4">
+            <div class="font-mono text-[11px] text-slate-400 uppercase">OT / Docs Desactualizada</div>
+            <div id="kpiOrangeCount" class="font-mono text-2xl sm:text-3xl font-extrabold text-amber-400 mt-1">0</div>
+            <div class="font-mono text-[11px] text-amber-300 mt-1">Marcados en Naranja</div>
+          </div>
+          <div class="hud-glass rounded-2xl p-4">
+            <div class="font-mono text-[11px] text-slate-400 uppercase">Alertas Críticas (Rojo)</div>
+            <div id="kpiRedCount" class="font-mono text-2xl sm:text-3xl font-extrabold text-rose-400 mt-1">0</div>
+            <div class="font-mono text-[11px] text-rose-300 mt-1">Hombre Caído / Vitales</div>
+          </div>
+        </div>
+
+        <div class="hud-glass rounded-2xl p-4">
+          <h3 class="font-mono font-bold text-xs uppercase tracking-wider text-slate-300 mb-3">
+            Habitaciones / Áreas Configuradas (Clic en "Ver Cámara" para auditar en AR)
+          </h3>
+          <div id="monitorRoomsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>
+
+        <div class="hud-glass rounded-2xl p-4 overflow-x-auto">
+          <h3 class="font-mono font-bold text-xs uppercase tracking-wider text-slate-300 mb-3">
+            Estado de Personal, Brazalete BLE, Permiso OT y Documentación
+          </h3>
+          <table class="w-full text-left border-collapse font-mono text-xs">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-2.5 px-3">Sujeto / Nombre</th>
+                <th class="py-2.5 px-3">Brazalete BLE</th>
+                <th class="py-2.5 px-3">Cuarto</th>
+                <th class="py-2.5 px-3">Permiso OT</th>
+                <th class="py-2.5 px-3">Vigencia OT</th>
+                <th class="py-2.5 px-3">Documentación</th>
+                <th class="py-2.5 px-3">Vitales</th>
+                <th class="py-2.5 px-3">Semáforo Estado</th>
+              </tr>
+            </thead>
+            <tbody id="monitorTableBody" class="divide-y divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         PESTAÑA 4: BITÁCORA & EVIDENCIAS PNG
+         =================================================================== -->
+    <section id="tabPanel-bitacora" class="hidden fixed inset-x-0 top-28 bottom-0 z-20 overflow-y-auto px-3 sm:px-6 pb-8 bg-[#030712]/95">
+      <div class="max-w-6xl mx-auto flex flex-col gap-4 mt-2">
+        <div class="hud-glass rounded-2xl p-4">
+          <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+            <div>
+              <h2 class="font-mono font-extrabold text-sm sm:text-base text-[#00f0ff]">
+                4. Bitácora de Eventos Operativos, OT y Biométricos
+              </h2>
+              <p class="font-mono text-[11px] text-slate-400">Registro depurado sin duplicados</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                id="btnClearLogs"
+                type="button"
+                class="hud-btn px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs"
+              >
+                Limpiar Bitácora
+              </button>
+              <button
+                id="btnExportCsv"
+                type="button"
+                class="hud-btn px-3.5 py-2 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono text-xs font-extrabold"
+              >
+                Exportar CSV
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-64 overflow-y-auto">
+            <table class="w-full text-left border-collapse font-mono text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400">
+                  <th class="py-2 px-3">Hora</th>
+                  <th class="py-2 px-3">Evento</th>
+                  <th class="py-2 px-3">Cuarto / Zona</th>
+                  <th class="py-2 px-3">Sujeto</th>
+                  <th class="py-2 px-3">Detalle</th>
+                </tr>
+              </thead>
+              <tbody id="auditLogTableBody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="hud-glass rounded-2xl p-4">
+          <h3 class="font-mono font-bold text-sm text-white mb-3">
+            Galería de Evidencias PNG Capturadas
+          </h3>
+          <div id="evidenceGalleryGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <p class="font-mono text-xs text-slate-400 col-span-full">
+              Aún no hay capturas PNG. Presiona "Capturar PNG" en el Visor AR.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- =====================================================================
+       MODAL GESTOR DE CUARTOS Y CÁMARAS
+       ===================================================================== -->
+  <div id="roomsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#030712]/90 p-4">
+    <div class="hud-glass rounded-3xl max-w-2xl w-full p-5 flex flex-col gap-4 border border-emerald-400/50 max-h-[90dvh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="font-mono font-extrabold text-emerald-300 text-sm sm:text-base">
+            ORGANIZAR CUARTOS & ENLAZAR CÁMARAS (WEBCAM / WI-FI / IP)
+          </h2>
+        </div>
+        <button id="btnCloseRoomsModal" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white">✕</button>
+      </div>
+
+      <div class="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Nombre del Cuarto</label>
+            <input
+              id="newRoomNameInput"
+              type="text"
+              placeholder="Ej. Cuarto 3 · Sala de Baterías"
+              class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-white"
+            />
+          </div>
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Permiso OT Exigido en este Cuarto</label>
+            <select id="newRoomOtSelect" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-white">
+              <option value="OT-LOTO-AT">OT-LOTO-AT · Bloqueo Alta Tensión</option>
+              <option value="OT-ALTURA-01">OT-ALTURA-01 · Trabajos en Altura</option>
+              <option value="OT-PTAR-EC">OT-PTAR-EC · Espacio Confinado</option>
+              <option value="OT-MANTTO-GEN">OT-MANTTO-GEN · Mantenimiento General</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="font-mono text-xs text-slate-400 block mb-1">Tipo de Cámara</label>
+            <select id="newRoomCamTypeSelect" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-cyan-300">
+              <option value="WEBCAM">Webcam Local / USB</option>
+              <option value="WIFI_HTTP">Cámara Wi-Fi / IP (HTTP MJPEG)</option>
+              <option value="RTSP">Cámara China / CCTV (RTSP vía Puente)</option>
+              <option value="DEMO">Silueta Demo Simulada</option>
+            </select>
+          </div>
+
+          <div id="newRoomWebcamBox">
+            <label class="font-mono text-xs text-slate-400 block mb-1">Seleccionar Webcam Conectada</label>
+            <select id="newRoomWebcamDeviceSelect" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-white">
+              <option value="">Cámara Predeterminada del Sistema</option>
+            </select>
+          </div>
+
+          <div id="newRoomUrlBox" class="hidden">
+            <label class="font-mono text-xs text-slate-400 block mb-1">URL Stream Wi-Fi / IP / RTSP</label>
+            <input
+              id="newRoomCamUrlInput"
+              type="text"
+              placeholder="http://192.168.1.50:8080/video o rtsp://..."
+              class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 font-mono text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <button
+          id="btnCreateRoomSubmit"
+          type="button"
+          class="hud-btn w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#030712] font-mono text-xs font-extrabold"
+        >
+          + Guardar Cuarto y Enlazar Cámara
+        </button>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <span class="font-mono text-xs font-bold text-slate-300 uppercase">Cuartos Configurados</span>
+        <div id="modalRoomsList" class="flex flex-col gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       CAJÓN DESLIZANTE 'SUJETOS & BLE'
+       ===================================================================== -->
+  <aside id="subjectsDrawer" class="fixed inset-0 z-40 hidden">
+    <div id="drawerBackdrop" class="absolute inset-0 bg-[#030712]/75"></div>
+
+    <div class="absolute inset-y-0 right-0 w-full max-w-lg hud-glass border-l border-[#00f0ff]/35 flex flex-col justify-between overflow-hidden">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h2 class="font-mono font-extrabold text-sm sm:text-base text-[#00f0ff]">
+            GESTOR DE BRAZALETES BLE, RE-ID & OT
+          </h2>
+        </div>
+        <button id="btnCloseDrawer" type="button" class="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200">
+          ✕
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-5">
+        <div class="p-3.5 rounded-2xl bg-slate-900/85 border border-slate-800 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-xs font-bold text-white uppercase tracking-wider">
+              1. Enlazar Brazaletes / Relojes BLE
+            </span>
+            <label class="flex items-center gap-1.5 text-[11px] font-mono text-cyan-300 cursor-pointer">
+              <input id="chkBleAcceptAll" type="checkbox" checked class="rounded accent-[#00f0ff]" />
+              <span>Mostrar todos BLE</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              id="btnDrawerAddBle"
+              type="button"
+              class="hud-btn py-2.5 px-3 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono font-extrabold text-xs"
+            >
+              + Conectar Brazalete BLE
+            </button>
+            <button
+              id="btnStartGesturePair"
+              type="button"
+              class="hud-btn py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/60 text-emerald-200 font-mono font-bold text-xs"
+            >
+              Enlazar por Mano Arriba
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <span class="font-mono text-xs font-bold text-white uppercase tracking-wider">
+            2. Brazaletes / Dispositivos BLE Conectados
+          </span>
+          <div id="drawerDevicesList" class="flex flex-col gap-2"></div>
+        </div>
+
+        <div class="flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="font-mono text-xs font-bold text-white uppercase tracking-wider">
+              3. Personal & Reconocimiento en Cámara
+            </span>
+            <button
+              id="btnAddSubjectSlot"
+              type="button"
+              class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-[11px] text-cyan-300"
+            >
+              + Pre-crear Sujeto
+            </button>
+          </div>
+          <div id="drawerSubjectsList" class="flex flex-col gap-3"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- =====================================================================
+       MODAL CONFIGURACIÓN FIREBASE
+       ===================================================================== -->
+  <div id="firebaseModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#030712]/90 p-4">
+    <div class="hud-glass rounded-3xl max-w-lg w-full p-5 flex flex-col gap-3 border border-[#00f0ff]/45">
+      <div class="flex items-center justify-between">
+        <h2 class="font-mono font-extrabold text-[#00f0ff] text-sm sm:text-base">
+          CONECTAR FIREBASE REALTIME DATABASE
+        </h2>
+        <button id="btnCloseFirebaseModal" type="button" class="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white">✕</button>
+      </div>
+      <textarea
+        id="firebaseConfigInput"
+        rows="7"
+        placeholder='{"apiKey":"...","databaseURL":"https://...","projectId":"..."}'
+        class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs text-white"
+      ></textarea>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnSaveFirebase" type="button" class="hud-btn py-2.5 rounded-xl bg-emerald-500 text-[#030712] font-mono text-xs font-extrabold">
+          Guardar y Conectar
+        </button>
+        <button id="btnResetFirebase" type="button" class="hud-btn py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-300 font-mono text-xs font-bold">
+          Desconectar (Local)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL DE VISTA PREVIA Y DESCARGA PNG
+       ===================================================================== -->
+  <div id="snapshotModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-[#030712]/90 p-4">
+    <div class="hud-glass rounded-3xl max-w-2xl w-full p-4 sm:p-5 flex flex-col gap-4 border border-[#00f0ff]/45">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="font-mono font-extrabold text-[#00f0ff] text-sm sm:text-base">
+            EVIDENCIA DE AUDITORÍA CAPTURADA
+          </h2>
+          <p id="snapshotMetaText" class="font-mono text-[11px] text-slate-400 mt-0.5"></p>
+        </div>
+        <button id="btnCloseSnapModal" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white">
+          ✕
+        </button>
+      </div>
+
+      <div class="rounded-2xl overflow-hidden border border-slate-700 bg-black flex items-center justify-center max-h-[62dvh]">
+        <img id="snapshotPreviewImg" alt="Evidencia AR" class="w-full h-auto object-contain" />
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button
+          id="btnDownloadPng"
+          type="button"
+          class="hud-btn flex-1 py-3 px-4 rounded-xl bg-[#00f0ff] hover:bg-cyan-300 text-[#030712] font-mono font-extrabold text-xs sm:text-sm"
+        >
+          Descargar Evidencia PNG
+        </button>
+        <button
+          id="btnCloseSnapSecondary"
+          type="button"
+          class="hud-btn py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs sm:text-sm"
+        >
+          Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MOTOR CENTRAL OPTIMIZADO (60 FPS FLUIDOS + ANTI-FALSAS ALARMAS SENTADO)
+       ===================================================================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getDatabase,
+      ref,
+      set,
+      update,
+      push,
+      onValue,
+      query,
+      limitToLast
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "",
+      authDomain: "",
+      databaseURL: "",
+      projectId: "",
+      appId: ""
+    };
+
+    const STORAGE_ROOMS_KEY = 'cjr_safeops_rooms_v1';
+    const SUBJECT_ACCENTS = ['#10b981', '#00f0ff', '#a855f7', '#38bdf8', '#f472b6', '#2dd4bf'];
+
+    const SEVERITY_THEMES = {
+      normal: {
+        primary: '#10b981',
+        secondary: '#34d399',
+        cardBg: 'rgba(4, 24, 18, 0.85)',
+        border: 'rgba(16, 185, 129, 0.72)',
+        ecg: '#10b981',
+      },
+      warning: {
+        primary: '#f59e0b',
+        secondary: '#fbbf24',
+        cardBg: 'rgba(32, 19, 4, 0.86)',
+        border: 'rgba(245, 158, 11, 0.80)',
+        ecg: '#f59e0b',
+      },
+      critical: {
+        primary: '#ef4444',
+        secondary: '#f87171',
+        cardBg: 'rgba(32, 7, 11, 0.90)',
+        border: 'rgba(239, 68, 68, 0.88)',
+        ecg: '#ef4444',
+      },
+    };
+
+    const DEMO_SUBJECT_STYLES = [
+      { name: 'Ing. R. Matus', shirtHex: '#1d4ed8', shirtLabel: 'Azul Cobalto', skinHex: '#e0ac69', hairHex: '#1e293b' },
+      { name: 'Téc. L. Chapol', shirtHex: '#dc2626', shirtLabel: 'Rojo Carmesí', skinHex: '#f1c27d', hairHex: '#451a03' },
+      { name: 'Téc. G. Hernández', shirtHex: '#059669', shirtLabel: 'Verde Esmeralda', skinHex: '#c68642', hairHex: '#0f172a' },
+    ];
+
+    const DEFAULT_ROOMS = [
+      { id: 'room_1', name: 'Cuarto 1 · Subestación 115kV', requiredOt: 'OT-LOTO-AT', cameraType: 'WEBCAM', cameraSource: '' },
+      { id: 'room_2', name: 'Cuarto 2 · Sala Control OT', requiredOt: 'OT-MANTTO-GEN', cameraType: 'WIFI_HTTP', cameraSource: 'http://localhost:5050/video_feed' },
+    ];
+
+    let db = null;
+    let firebaseConnected = false;
+
+    const app = {
+      activeTab: 'visor',
+      hudMinimized: false,
+      autoFallDetectionEnabled: true,
+
+      rooms: [],
+      activeRoomId: 'room_1',
+      availableWebcams: [],
+      activeWebcamDeviceId: null,
+
+      facingMode: 'environment',
+      cameraStream: null,
+      cameraReady: false,
+      wifiStreamActive: false,
+      wifiCorsEnabled: true,
+      demoMode: false,
+      demoCount: 2,
+      demoCrossingSim: false,
+      manualAnchor: false,
+      forceFourCardFocus: false,
+
+      gesturePairingDeviceId: null,
+
+      detector: null,
+      detectorReady: false,
+      detectorBusy: false,
+      lastInferenceTs: 0,
+      lastReidExtractTs: 0,
+
+      extractCanvas: null,
+      extractCtx: null,
+      facePatchCanvas: null,
+      facePatchCtx: null,
+      faceThumbCanvas: null,
+      faceThumbCtx: null,
+      crossingDetected: false,
+
+      subjects: new Map(),
+      selectedSubjectId: null,
+      ecgSelectedChannel: 'all',
+
+      devices: new Map(),
+      auditLogs: [],
+      lastLogByKey: new Map(),
+      evidences: [],
+
+      audioEnabled: false,
+      audioCtx: null,
+      lastSnapshotUrl: null,
+    };
+
+    const videoEl = document.getElementById('cameraVideo');
+    const wifiImgEl = document.getElementById('wifiStreamImg');
+    const arCanvas = document.getElementById('arCanvas');
+    const ctx = arCanvas.getContext('2d', { alpha: false });
+    const ecgMultiCanvas = document.getElementById('ecgMultiCanvas');
+    const ecgCtx = ecgMultiCanvas.getContext('2d');
+
+    const modelStatusBadge = document.getElementById('modelStatusBadge');
+    const fpsBadge = document.getElementById('fpsBadge');
+    const headerSummaryText = document.getElementById('headerSummaryText');
+    const drawerCountBadge = document.getElementById('drawerCountBadge');
+    const globalStatusOrb = document.getElementById('globalStatusOrb');
+    const crossingAlertBanner = document.getElementById('crossingAlertBanner');
+    const manDownAlertBanner = document.getElementById('manDownAlertBanner');
+    const gesturePairBanner = document.getElementById('gesturePairBanner');
+    const toastContainer = document.getElementById('toastContainer');
+
+    app.extractCanvas = document.createElement('canvas');
+    app.extractCanvas.width = 128;
+    app.extractCanvas.height = 96;
+    app.extractCtx = app.extractCanvas.getContext('2d', { willReadFrequently: true });
+
+    app.facePatchCanvas = document.createElement('canvas');
+    app.facePatchCanvas.width = 12;
+    app.facePatchCanvas.height = 12;
+    app.facePatchCtx = app.facePatchCanvas.getContext('2d', { willReadFrequently: true });
+
+    app.faceThumbCanvas = document.createElement('canvas');
+    app.faceThumbCanvas.width = 56;
+    app.faceThumbCanvas.height = 56;
+    app.faceThumbCtx = app.faceThumbCanvas.getContext('2d');
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    // Toast controlado: máximo 2 mensajes visibles y sin repetir el mismo texto seguido
+    let lastToastText = '';
+    let lastToastTime = 0;
+
+    function showToast(msg, tone = 'info') {
+      const now = performance.now();
+      if (msg === lastToastText && now - lastToastTime < 2500) return;
+      lastToastText = msg;
+      lastToastTime = now;
+
+      while (toastContainer.children.length >= 2) {
+        toastContainer.firstChild.remove();
+      }
+
+      const styles = {
+        info: 'border-[#00f0ff]/60 text-cyan-200',
+        success: 'border-emerald-400/60 text-emerald-200',
+        warning: 'border-[#f59e0b]/70 text-amber-200',
+        error: 'border-[#ef4444]/75 text-rose-200',
+      };
+      const el = document.createElement('div');
+      el.className = `hud-glass px-3 py-1.5 rounded-xl border text-[11px] font-mono shadow-lg ${styles[tone] || styles.info}`;
+      el.textContent = msg;
+      toastContainer.appendChild(el);
+      setTimeout(() => {
+        if (el.parentNode) el.remove();
+      }, 2400);
+    }
+
+    // Resolución 1x nativa del viewport para máxima fluidez (evita sobrecarga 4K/DPR)
+    function resizeCanvases() {
+      arCanvas.width = window.innerWidth;
+      arCanvas.height = window.innerHeight;
+
+      const rect = ecgMultiCanvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        ecgMultiCanvas.width = Math.floor(rect.width);
+        ecgMultiCanvas.height = Math.floor(rect.height);
+      }
+    }
+    window.addEventListener('resize', resizeCanvases);
+    window.addEventListener('orientationchange', () => setTimeout(resizeCanvases, 150));
+
+    // =========================================================================
+    // 0. BOTÓN MINIMIZAR / RESTAURAR OPCIONES (VISTA LIMPIA DE CÁMARA)
+    // =========================================================================
+    function setHudMinimized(minimized) {
+      app.hudMinimized = minimized;
+      document.getElementById('mainHudHeader').classList.toggle('hidden', minimized);
+      document.getElementById('visorFooter').classList.toggle('hidden', minimized || app.activeTab !== 'visor');
+      document.getElementById('minimizedHudPill').classList.toggle('hidden', !minimized);
+      if (!minimized) {
+        setTimeout(resizeCanvases, 40);
+      }
+    }
+
+    document.getElementById('btnMinimizeHud').addEventListener('click', () => setHudMinimized(true));
+    document.getElementById('btnRestoreHud').addEventListener('click', () => setHudMinimized(false));
+
+    // =========================================================================
+    // 1. GESTIÓN DE CUARTOS Y CÁMARAS
+    // =========================================================================
+    function loadRooms() {
+      try {
+        const saved = localStorage.getItem(STORAGE_ROOMS_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            app.rooms = parsed;
+            app.activeRoomId = app.rooms[0].id;
+            return;
+          }
+        }
+      } catch (e) {}
+      app.rooms = JSON.parse(JSON.stringify(DEFAULT_ROOMS));
+      app.activeRoomId = app.rooms[0].id;
+    }
+
+    function saveRooms() {
+      try { localStorage.setItem(STORAGE_ROOMS_KEY, JSON.stringify(app.rooms)); } catch (e) {}
+      if (firebaseConnected && db) set(ref(db, 'cjr_safeops/rooms'), app.rooms);
+    }
+
+    function getActiveRoom() {
+      return app.rooms.find((r) => r.id === app.activeRoomId) || app.rooms[0];
+    }
+
+    async function refreshAvailableWebcams() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        app.availableWebcams = devices.filter((d) => d.kind === 'videoinput');
+        const sel = document.getElementById('newRoomWebcamDeviceSelect');
+        if (!sel) return;
+        sel.innerHTML = `<option value="">Cámara Predeterminada del Sistema</option>`;
+        app.availableWebcams.forEach((cam, idx) => {
+          const opt = document.createElement('option');
+          opt.value = cam.deviceId;
+          opt.textContent = cam.label || `Webcam USB / Integrada #${idx + 1}`;
+          sel.appendChild(opt);
+        });
+      } catch (e) {}
+    }
+
+    function renderRoomSwitcherTabs() {
+      const container = document.getElementById('roomTabsContainer');
+      const activeRoom = getActiveRoom();
+      container.innerHTML = '';
+
+      app.rooms.forEach((room) => {
+        const isCurrent = room.id === app.activeRoomId;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isCurrent
+          ? 'hud-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-extrabold bg-emerald-500/25 text-emerald-200 border border-emerald-400/70 whitespace-nowrap'
+          : 'hud-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold bg-slate-900/90 text-slate-300 hover:bg-slate-800 border border-slate-700 whitespace-nowrap';
+
+        const camIcon = room.cameraType === 'WEBCAM' ? '📷' : room.cameraType === 'DEMO' ? '🧍' : '📡';
+        btn.textContent = `${camIcon} ${room.name}`;
+        btn.addEventListener('click', () => activateRoom(room.id));
+        container.appendChild(btn);
+      });
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'hud-btn px-2 py-1 rounded-lg font-mono text-[11px] font-bold bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/40 whitespace-nowrap';
+      addBtn.textContent = '+ Cuarto';
+      addBtn.addEventListener('click', openRoomsModal);
+      container.appendChild(addBtn);
+
+      if (activeRoom) {
+        const typeNames = {
+          WEBCAM: 'Webcam Local',
+          WIFI_HTTP: 'Wi-Fi / IP HTTP',
+          RTSP: 'CCTV / RTSP',
+          DEMO: 'Silueta Demo',
+        };
+        document.getElementById('activeRoomCamBadge').textContent = `Cámara: ${typeNames[activeRoom.cameraType] || activeRoom.cameraType}`;
+        document.getElementById('activeRoomOtBadge').textContent = `Req: ${activeRoom.requiredOt}`;
+      }
+
+      const emRoomSel = document.getElementById('emRoomAssignSelect');
+      if (emRoomSel) {
+        emRoomSel.innerHTML = app.rooms
+          .map((r) => `<option value="${r.id}">${r.name} (Req: ${r.requiredOt})</option>`)
+          .join('');
+      }
+    }
+
+    async function activateRoom(roomId) {
+      const room = app.rooms.find((r) => r.id === roomId);
+      if (!room) return;
+
+      app.activeRoomId = room.id;
+      renderRoomSwitcherTabs();
+
+      for (const s of app.subjects.values()) {
+        evaluateSubjectSeverity(s);
+      }
+
+      if (room.cameraType === 'DEMO') {
+        setDemoMode(true);
+      } else if (room.cameraType === 'WIFI_HTTP' || room.cameraType === 'RTSP') {
+        connectWifiStream(room.cameraSource);
+      } else {
+        const targetDevId = room.cameraSource || '';
+        const sameCamRunning =
+          app.cameraReady &&
+          !app.demoMode &&
+          !app.wifiStreamActive &&
+          (app.activeWebcamDeviceId || '') === targetDevId;
+
+        if (!sameCamRunning) {
+          if (app.demoMode) {
+            app.demoMode = false;
+            document.getElementById('btnToggleDemoMode').classList.remove('bg-emerald-500/20', 'text-emerald-200');
+          }
+          disconnectWifiStream(false);
+          await startCamera(targetDevId || null);
+        }
+      }
+
+      addAuditLog('CAMBIO_CUARTO', 'Supervisor', `Activado ${room.name}`);
+    }
+
+    function openRoomsModal() {
+      refreshAvailableWebcams();
+      renderRoomsModalList();
+      const modal = document.getElementById('roomsModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeRoomsModal() {
+      const modal = document.getElementById('roomsModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function renderRoomsModalList() {
+      const list = document.getElementById('modalRoomsList');
+      list.innerHTML = app.rooms
+        .map(
+          (r) => `
+          <div class="p-3 rounded-xl bg-slate-950/90 border ${r.id === app.activeRoomId ? 'border-emerald-400' : 'border-slate-800'} flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-mono text-xs font-bold text-white truncate">${r.name}</div>
+              <div class="font-mono text-[10px] text-slate-400">
+                Cámara: <span class="text-cyan-300">${r.cameraType}</span> • Req: <span class="text-emerald-300">${r.requiredOt}</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="window.__selectRoomFromModal('${r.id}')" class="px-2.5 py-1.5 rounded-lg bg-[#00f0ff]/20 border border-[#00f0ff]/50 font-mono text-[10px] font-bold text-[#00f0ff]">
+                Activar
+              </button>
+              ${
+                app.rooms.length > 1
+                  ? `<button type="button" onclick="window.__deleteRoomFromModal('${r.id}')" class="px-2 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 font-mono text-[10px] text-rose-300">✕</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    window.__selectRoomFromModal = (roomId) => { closeRoomsModal(); activateRoom(roomId); };
+    window.__deleteRoomFromModal = (roomId) => {
+      if (app.rooms.length <= 1) return;
+      app.rooms = app.rooms.filter((r) => r.id !== roomId);
+      if (app.activeRoomId === roomId) app.activeRoomId = app.rooms[0].id;
+      saveRooms();
+      renderRoomSwitcherTabs();
+      renderRoomsModalList();
+      refreshMonitorDashboard();
+    };
+
+    document.getElementById('newRoomCamTypeSelect').addEventListener('change', (e) => {
+      const val = e.target.value;
+      document.getElementById('newRoomWebcamBox').classList.toggle('hidden', val !== 'WEBCAM');
+      document.getElementById('newRoomUrlBox').classList.toggle('hidden', val !== 'WIFI_HTTP' && val !== 'RTSP');
+    });
+
+    document.getElementById('btnCreateRoomSubmit').addEventListener('click', () => {
+      const name = document.getElementById('newRoomNameInput').value.trim() || `Cuarto ${app.rooms.length + 1}`;
+      const requiredOt = document.getElementById('newRoomOtSelect').value;
+      const cameraType = document.getElementById('newRoomCamTypeSelect').value;
+      const cameraSource =
+        cameraType === 'WEBCAM'
+          ? document.getElementById('newRoomWebcamDeviceSelect').value
+          : cameraType === 'WIFI_HTTP' || cameraType === 'RTSP'
+          ? document.getElementById('newRoomCamUrlInput').value.trim()
+          : '';
+
+      const newRoom = { id: 'room_' + Date.now(), name, requiredOt, cameraType, cameraSource };
+      app.rooms.push(newRoom);
+      saveRooms();
+      document.getElementById('newRoomNameInput').value = '';
+      renderRoomSwitcherTabs();
+      renderRoomsModalList();
+      refreshMonitorDashboard();
+      closeRoomsModal();
+      activateRoom(newRoom.id);
+      showToast(`Cuarto "${name}" creado`, 'success');
+    });
+
+    document.getElementById('btnOpenRoomsModal').addEventListener('click', openRoomsModal);
+    document.getElementById('btnMonitorOpenRooms').addEventListener('click', openRoomsModal);
+    document.getElementById('btnCloseRoomsModal').addEventListener('click', closeRoomsModal);
+
+    // =========================================================================
+    // 2. NAVEGACIÓN ENTRE LAS 4 PESTAÑAS
+    // =========================================================================
+    function switchMainTab(tabName) {
+      app.activeTab = tabName;
+
+      document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+        const isCurrent = btn.dataset.navTab === tabName;
+        btn.className = isCurrent
+          ? 'nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-bold bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/50 whitespace-nowrap'
+          : 'nav-tab-btn px-3 py-1.5 rounded-lg font-mono text-[11px] sm:text-xs font-semibold text-slate-300 hover:bg-slate-800/80 border border-transparent whitespace-nowrap';
+      });
+
+      const isVisor = tabName === 'visor';
+      document.getElementById('visorFooter').classList.toggle('hidden', !isVisor || app.hudMinimized);
+      document.getElementById('roomQuickSwitcherBar').classList.toggle('hidden', !isVisor);
+      document.getElementById('tabPanel-emisor').classList.toggle('hidden', tabName !== 'emisor');
+      document.getElementById('tabPanel-monitor').classList.toggle('hidden', tabName !== 'monitor');
+      document.getElementById('tabPanel-bitacora').classList.toggle('hidden', tabName !== 'bitacora');
+
+      if (isVisor) setTimeout(resizeCanvases, 40);
+      else if (tabName === 'monitor') refreshMonitorDashboard();
+      else if (tabName === 'bitacora') { renderAuditTable(); renderEvidenceGallery(); }
+    }
+
+    document.querySelectorAll('.nav-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchMainTab(btn.dataset.navTab));
+    });
+
+    // =========================================================================
+    // 3. GESTIÓN DE SUJETOS Y DETECCIÓN ESTRICTA DE CAÍDAS (SIN FALSAS ALARMAS SENTADO)
+    // =========================================================================
+    function getOrCreateSubject(id) {
+      if (app.subjects.has(id)) return app.subjects.get(id);
+
+      const code = `SUJETO #${String(id).padStart(2, '0')}`;
+      const accentColor = SUBJECT_ACCENTS[(id - 1) % SUBJECT_ACCENTS.length];
+      const demoStyle = DEMO_SUBJECT_STYLES[(id - 1) % DEMO_SUBJECT_STYLES.length];
+      const isCompliantInit = id !== 2;
+
+      const subject = {
+        id,
+        code,
+        name: demoStyle.name,
+        accentColor,
+        movenetTrackId: null,
+        active: false,
+        everTrackedInSession: false,
+        lastSeen: 0,
+        vx: 0,
+        vy: 0,
+
+        horizontalFrames: 0, // Contador de fotogramas reales con torso horizontal
+        handRaisedFrames: 0,
+
+        landmarks: {
+          leftShoulder: { x: 0.58, y: 0.38 },
+          rightShoulder: { x: 0.42, y: 0.38 },
+          leftHip: { x: 0.56, y: 0.68 },
+          rightHip: { x: 0.44, y: 0.68 },
+          sternum: { x: 0.50, y: 0.43 },
+          heart: { x: 0.54, y: 0.45 },
+        },
+
+        identityLocked: false,
+        reidConfidence: 92,
+        outfitColorHex: demoStyle.shirtHex,
+        outfitColorName: demoStyle.shirtLabel,
+        clothingHist: null,
+        lockedClothingHist: null,
+        faceSig: null,
+        lockedFaceSig: null,
+        faceThumbnailUrl: null,
+        lockedFaceThumbnailUrl: null,
+
+        linkedDeviceId: null,
+
+        assignedRoomId: app.activeRoomId,
+        otPermit: 'OT-LOTO-AT',
+        otUpdated: isCompliantInit,
+        docsUpdated: true,
+        dwellSec: 0,
+        manDown: false,
+        posture: 'OPERATIVO',
+
+        bpm: 74 + (id - 1) * 4,
+        targetBpm: 74 + (id - 1) * 4,
+        rrMs: 810,
+        spo2: 98,
+        targetSpo2: 98,
+        temp: 36.6,
+        targetTemp: 36.6,
+        severity: 'normal',
+        diagnosis: 'OT Y DOCS EN REGLA',
+
+        ecgPhase: (id * 0.31) % 1.0,
+        beatScale: 1.0,
+        pulseRings: [],
+        ecgBuffer: new Array(160).fill(0),
+        ecgCursor: 0,
+
+        hitTorsoRect: null,
+        hitCardRect: null,
+      };
+
+      app.subjects.set(id, subject);
+      evaluateSubjectSeverity(subject);
+      refreshEcgChannelTabs();
+      return subject;
+    }
+
+    function evaluateSubjectSeverity(subject) {
+      if (subject.manDown) {
+        subject.severity = 'critical';
+        subject.diagnosis = 'HOMBRE CAÍDO';
+        return;
+      }
+
+      const bpm = Math.round(subject.bpm);
+      const spo2 = Math.round(subject.spo2);
+      const temp = subject.temp;
+
+      if (bpm >= 145 || bpm <= 42 || spo2 <= 90 || temp >= 38.0) {
+        subject.severity = 'critical';
+        subject.diagnosis = 'ALERTA VITAL CRÍTICA';
+        return;
+      }
+
+      const activeRoom = getActiveRoom();
+      const permitMatchesRoom = !activeRoom || subject.otPermit === activeRoom.requiredOt;
+
+      if (!subject.otUpdated || !subject.docsUpdated || !permitMatchesRoom) {
+        subject.severity = 'warning';
+        if (!subject.otUpdated && !subject.docsUpdated) subject.diagnosis = 'OT Y DOCS DESACTUALIZADAS';
+        else if (!subject.otUpdated) subject.diagnosis = 'PERMISO OT DESACTUALIZADO';
+        else if (!subject.docsUpdated) subject.diagnosis = 'DOCUMENTACIÓN DESACTUALIZADA';
+        else subject.diagnosis = `OT ${subject.otPermit} ≠ ${activeRoom.requiredOt}`;
+        return;
+      }
+
+      subject.severity = 'normal';
+      subject.diagnosis = 'OT Y DOCS EN REGLA';
+    }
+
+    function setSubjectManDown(subject, isDown, reason = 'Alerta operativa') {
+      if (!subject) return;
+      if (subject.manDown === isDown) return; // Evita disparos repetidos
+
+      subject.manDown = isDown;
+      subject.horizontalFrames = 0;
+
+      if (isDown) {
+        subject.active = true;
+        subject.posture = 'HOMBRE CAÍDO';
+        subject.targetBpm = Math.max(subject.bpm, 146);
+        subject.targetSpo2 = Math.min(subject.spo2, 90);
+        subject.severity = 'critical';
+        subject.diagnosis = 'HOMBRE CAÍDO';
+
+        const room = getActiveRoom();
+        document.getElementById('manDownAlertText').textContent =
+          `ALERTA HOMBRE CAÍDO: ${subject.code} (${subject.name}) · ${reason} · ${room ? room.name : ''}`;
+        manDownAlertBanner.classList.remove('hidden');
+
+        addAuditLog('HOMBRE_CAIDO', `${subject.code} (${subject.name})`, `${reason}`);
+        syncSubjectToFirebase(subject);
+      } else {
+        subject.posture = 'OPERATIVO';
+        subject.targetBpm = 76;
+        subject.targetSpo2 = 98;
+        evaluateSubjectSeverity(subject);
+        const anyDown = [...app.subjects.values()].some((s) => s.manDown);
+        if (!anyDown) manDownAlertBanner.classList.add('hidden');
+        addAuditLog('ATENCION_CAIDA', `${subject.code} (${subject.name})`, 'Evento atendido');
+        syncSubjectToFirebase(subject);
+      }
+
+      updateSelectedSubjectBar();
+      if (app.activeTab === 'monitor') refreshMonitorDashboard();
+    }
+
+    function toggleSubjectIdentityLock(subjectId, forceLock = null) {
+      const sub = app.subjects.get(subjectId);
+      if (!sub) return;
+      const nextLock = forceLock !== null ? forceLock : !sub.identityLocked;
+      sub.identityLocked = nextLock;
+
+      if (nextLock) {
+        if (sub.clothingHist) sub.lockedClothingHist = new Float32Array(sub.clothingHist);
+        if (sub.faceSig) {
+          sub.lockedFaceSig = {
+            patch: new Float32Array(sub.faceSig.patch),
+            ratios: [...sub.faceSig.ratios],
+          };
+        }
+        if (sub.faceThumbnailUrl) sub.lockedFaceThumbnailUrl = sub.faceThumbnailUrl;
+        showToast(`🔒 ${sub.code} fijado en cámara`, 'success');
+      } else {
+        sub.lockedClothingHist = null;
+        sub.lockedFaceSig = null;
+        sub.lockedFaceThumbnailUrl = null;
+        showToast(`🔓 ${sub.code} desbloqueado`, 'info');
+      }
+
+      renderDrawerContent();
+      updateSelectedSubjectBar();
+    }
+
+    function updateSubjectSmoothedTorso(subject, rawLS, rawRS, rawLH, rawRH, instant = false) {
+      const alpha = instant ? 1.0 : 0.32;
+      const L = subject.landmarks;
+      const prevSternumX = L.sternum.x;
+      const prevSternumY = L.sternum.y;
+
+      L.leftShoulder.x = lerp(L.leftShoulder.x, rawLS.x, alpha);
+      L.leftShoulder.y = lerp(L.leftShoulder.y, rawLS.y, alpha);
+      L.rightShoulder.x = lerp(L.rightShoulder.x, rawRS.x, alpha);
+      L.rightShoulder.y = lerp(L.rightShoulder.y, rawRS.y, alpha);
+      L.leftHip.x = lerp(L.leftHip.x, rawLH.x, alpha);
+      L.leftHip.y = lerp(L.leftHip.y, rawLH.y, alpha);
+      L.rightHip.x = lerp(L.rightHip.x, rawRH.x, alpha);
+      L.rightHip.y = lerp(L.rightHip.y, rawRH.y, alpha);
+
+      const midShX = (L.leftShoulder.x + L.rightShoulder.x) * 0.5;
+      const midShY = (L.leftShoulder.y + L.rightShoulder.y) * 0.5;
+      const midHipX = (L.leftHip.x + L.rightHip.x) * 0.5;
+      const midHipY = (L.leftHip.y + L.rightHip.y) * 0.5;
+
+      L.sternum.x = lerp(midShX, midHipX, 0.23);
+      L.sternum.y = lerp(midShY, midHipY, 0.23);
+
+      if (instant) {
+        subject.vx = 0;
+        subject.vy = 0;
+      } else {
+        subject.vx = lerp(subject.vx, L.sternum.x - prevSternumX, 0.35);
+        subject.vy = lerp(subject.vy, L.sternum.y - prevSternumY, 0.35);
+      }
+
+      const vecX = L.leftShoulder.x - L.rightShoulder.x;
+      const vecY = L.leftShoulder.y - L.rightShoulder.y;
+      L.heart.x = L.sternum.x + vecX * 0.22;
+      L.heart.y = L.sternum.y + vecY * 0.22 + (midHipY - midShY) * 0.06;
+    }
+
+    // =========================================================================
+    // 3B. RE-ID VISUAL MULTI-MODAL (ROSTRO + VESTIMENTA HSV)
+    // =========================================================================
+    function rgbToHsv(r, g, b) {
+      const rn = r / 255, gn = g / 255, bn = b / 255;
+      const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+      const d = max - min;
+      let h = 0;
+      const s = max === 0 ? 0 : d / max;
+      const v = max;
+      if (d !== 0) {
+        if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+        else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+        else h = ((rn - gn) / d + 4) * 60;
+      }
+      return { h, s, v };
+    }
+
+    function getDescriptiveColorName(h, s, v) {
+      if (v < 0.22) return 'Negro Carbón';
+      if (s < 0.18) return v < 0.52 ? 'Gris Pizarra' : v < 0.80 ? 'Gris Claro' : 'Blanco / Perla';
+      if (h < 15 || h >= 342) return 'Rojo Carmesí';
+      if (h < 42) return 'Naranja Terracota';
+      if (h < 68) return 'Amarillo Ámbar';
+      if (h < 155) return 'Verde Esmeralda';
+      if (h < 195) return 'Cian / Turquesa';
+      if (h < 252) return 'Azul Cobalto';
+      if (h < 292) return 'Índigo / Violeta';
+      return 'Magenta / Vino';
+    }
+
+    function rgbToHex(r, g, b) {
+      const toHex = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+      return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+    }
+
+    function extractTorsoClothingSignature(rawLS, rawRS, rawLH, rawRH, cachedImgData) {
+      const ew = app.extractCanvas.width;
+      const eh = app.extractCanvas.height;
+      const imgData = cachedImgData;
+      if (!imgData) return null;
+
+      const cx = (rawLS.x + rawRS.x + rawLH.x + rawRH.x) * 0.25;
+      const cy = (rawLS.y + rawRS.y + rawLH.y + rawRH.y) * 0.25;
+      const shrink = 0.78;
+
+      const pRS = { x: cx + (rawRS.x - cx) * shrink, y: cy + (rawRS.y - cy) * shrink };
+      const pLS = { x: cx + (rawLS.x - cx) * shrink, y: cy + (rawLS.y - cy) * shrink };
+      const pRH = { x: cx + (rawRH.x - cx) * shrink, y: cy + (rawRH.y - cy) * shrink };
+      const pLH = { x: cx + (rawLH.x - cx) * shrink, y: cy + (rawLH.y - cy) * shrink };
+
+      const hist = new Float32Array(28);
+      const binR = new Float32Array(28);
+      const binG = new Float32Array(28);
+      const binB = new Float32Array(28);
+
+      let totalSamples = 0;
+      const steps = 6;
+
+      for (let iy = 0; iy < steps; iy++) {
+        const v = (iy + 0.5) / steps;
+        const leftX = lerp(pRS.x, pRH.x, v);
+        const rightX = lerp(pLS.x, pLH.x, v);
+        const leftY = lerp(pRS.y, pRH.y, v);
+        const rightY = lerp(pLS.y, pLH.y, v);
+
+        for (let ix = 0; ix < steps; ix++) {
+          const u = (ix + 0.5) / steps;
+          const nx = lerp(leftX, rightX, u);
+          const ny = lerp(leftY, rightY, u);
+
+          const px = Math.max(0, Math.min(ew - 1, Math.floor(nx * ew)));
+          const py = Math.max(0, Math.min(eh - 1, Math.floor(ny * eh)));
+          const idx = (py * ew + px) * 4;
+
+          const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+          const { h, s, v: val } = rgbToHsv(r, g, b);
+
+          let bin = 0;
+          if (val < 0.22) bin = 24;
+          else if (s < 0.18) bin = val < 0.52 ? 25 : val < 0.80 ? 26 : 27;
+          else bin = (Math.floor(h / 30) % 12) * 2 + (val < 0.55 ? 0 : 1);
+
+          hist[bin] += 1;
+          binR[bin] += r;
+          binG[bin] += g;
+          binB[bin] += b;
+          totalSamples++;
+        }
+      }
+
+      let bestBin = 0, bestCount = -1;
+      for (let b = 0; b < 28; b++) {
+        if (hist[b] > bestCount) { bestCount = hist[b]; bestBin = b; }
+        if (totalSamples > 0) hist[b] /= totalSamples;
+      }
+
+      const domR = bestCount > 0 ? binR[bestBin] / bestCount : 30;
+      const domG = bestCount > 0 ? binG[bestBin] / bestCount : 144;
+      const domB = bestCount > 0 ? binB[bestBin] / bestCount : 255;
+      const domHsv = rgbToHsv(domR, domG, domB);
+
+      return {
+        hist,
+        dominantHex: rgbToHex(domR, domG, domB),
+        dominantName: getDescriptiveColorName(domHsv.h, domHsv.s, domHsv.v),
+      };
+    }
+
+    function extractFacialSignature(kpNorm, rawLS, rawRS) {
+      const ew = app.extractCanvas.width;
+      const eh = app.extractCanvas.height;
+
+      const shoulderMidX = (rawLS.x + rawRS.x) * 0.5;
+      const shoulderMidY = (rawLS.y + rawRS.y) * 0.5;
+      const shoulderSpan = Math.max(0.08, Math.hypot(rawLS.x - rawRS.x, rawLS.y - rawRS.y));
+
+      const nose = kpNorm.nose;
+      const lEye = kpNorm.left_eye, rEye = kpNorm.right_eye;
+      const lEar = kpNorm.left_ear, rEar = kpNorm.right_ear;
+
+      const faceCx = nose ? nose.x : shoulderMidX;
+      const faceCy = nose ? nose.y - shoulderSpan * 0.04 : Math.max(0.08, shoulderMidY - shoulderSpan * 0.56);
+      const eyeDist = lEye && rEye ? Math.max(0.02, Math.hypot(lEye.x - rEye.x, lEye.y - rEye.y)) : shoulderSpan * 0.24;
+      const earSpan = lEar && rEar ? Math.max(0.03, Math.hypot(lEar.x - rEar.x, lEar.y - rEar.y)) : eyeDist * 2.1;
+
+      const boxW = Math.max(0.06, Math.min(0.32, Math.max(earSpan * 1.15, shoulderSpan * 0.54)));
+      const boxH = Math.min(0.38, boxW * 1.22);
+
+      const eyeMidY = lEye && rEye ? (lEye.y + rEye.y) * 0.5 : faceCy - boxH * 0.12;
+      const noseDropRatio = nose ? (nose.y - eyeMidY) / Math.max(0.01, eyeDist) : 0.65;
+      const ratios = [
+        Math.min(1.5, eyeDist / shoulderSpan),
+        Math.min(2.0, Math.max(-0.5, noseDropRatio)),
+        Math.min(3.5, earSpan / Math.max(0.01, eyeDist)),
+        boxW / Math.max(0.01, boxH),
+      ];
+
+      const sx = Math.max(0, Math.min(ew - 12, (faceCx - boxW * 0.5) * ew));
+      const sy = Math.max(0, Math.min(eh - 12, (faceCy - boxH * 0.5) * eh));
+      const sw = Math.max(12, Math.min(ew - sx, boxW * ew));
+      const sh = Math.max(12, Math.min(eh - sy, boxH * eh));
+
+      app.facePatchCtx.drawImage(app.extractCanvas, sx, sy, sw, sh, 0, 0, 12, 12);
+      const pData = app.facePatchCtx.getImageData(0, 0, 12, 12).data;
+      const patch = new Float32Array(144);
+
+      let sum = 0;
+      for (let i = 0; i < 144; i++) {
+        const idx = i * 4;
+        const lum = 0.299 * pData[idx] + 0.587 * pData[idx + 1] + 0.114 * pData[idx + 2];
+        patch[i] = lum;
+        sum += lum;
+      }
+      const mean = sum / 144;
+      let sqSum = 0;
+      for (let i = 0; i < 144; i++) {
+        patch[i] -= mean;
+        sqSum += patch[i] * patch[i];
+      }
+      const norm = Math.sqrt(sqSum) || 1;
+      for (let i = 0; i < 144; i++) patch[i] /= norm;
+
+      app.faceThumbCtx.clearRect(0, 0, 56, 56);
+      app.faceThumbCtx.drawImage(app.extractCanvas, sx, sy, sw, sh, 0, 0, 56, 56);
+      const thumbnailUrl = app.faceThumbCanvas.toDataURL('image/jpeg', 0.72);
+
+      return { sig: { patch, ratios }, thumbnailUrl };
+    }
+
+    function computeHistogramSimilarity(histA, histB) {
+      if (!histA || !histB) return 0.5;
+      let bc = 0;
+      for (let i = 0; i < histA.length; i++) {
+        bc += Math.sqrt(Math.max(0, histA[i]) * Math.max(0, histB[i]));
+      }
+      return Math.max(0, Math.min(1, bc));
+    }
+
+    function computeFacialSimilarity(sigA, sigB) {
+      if (!sigA || !sigB) return 0.5;
+      let dot = 0;
+      for (let i = 0; i < 144; i++) dot += sigA.patch[i] * sigB.patch[i];
+      const patchSim = Math.max(0, Math.min(1, (dot + 1) * 0.5));
+
+      let diffSq = 0;
+      for (let r = 0; r < 4; r++) {
+        const d = (sigA.ratios[r] || 0) - (sigB.ratios[r] || 0);
+        diffSq += d * d;
+      }
+      const geomSim = Math.exp(-diffSq * 2.2);
+      return 0.70 * patchSim + 0.30 * geomSim;
+    }
+
+    function solveOptimalBipartiteAssignment(detections, subjectsArr) {
+      const nDet = detections.length;
+      const nSub = subjectsArr.length;
+      if (nDet === 0 || nSub === 0) return [];
+
+      const scoreMatrix = Array.from({ length: nDet }, () => new Float32Array(nSub));
+
+      for (let i = 0; i < nDet; i++) {
+        const det = detections[i];
+        for (let j = 0; j < nSub; j++) {
+          const sub = subjectsArr[j];
+          const refHist = sub.identityLocked && sub.lockedClothingHist ? sub.lockedClothingHist : sub.clothingHist;
+          const refFace = sub.identityLocked && sub.lockedFaceSig ? sub.lockedFaceSig : sub.faceSig;
+
+          const clothSim = det.clothing ? computeHistogramSimilarity(det.clothing.hist, refHist) : 0.5;
+          const faceSim = det.face ? computeFacialSimilarity(det.face.sig, refFace) : 0.5;
+
+          const predX = sub.landmarks.sternum.x + sub.vx;
+          const predY = sub.landmarks.sternum.y + sub.vy;
+          const dist = Math.hypot(det.cx - predX, det.cy - predY);
+          const kinSim = Math.max(0, 1 - dist / 0.42);
+
+          let affinity = 0.40 * clothSim + 0.35 * faceSim + 0.25 * kinSim;
+          if (sub.identityLocked && (0.56 * clothSim + 0.44 * faceSim) > 0.54) affinity += 0.08;
+          scoreMatrix[i][j] = affinity;
+        }
+      }
+
+      let bestTotalScore = -Infinity;
+      let bestPairs = [];
+      const usedSubs = new Array(nSub).fill(false);
+      const currentPairs = [];
+
+      function search(detIdx, accScore) {
+        if (detIdx === nDet) {
+          if (accScore > bestTotalScore) {
+            bestTotalScore = accScore;
+            bestPairs = currentPairs.slice();
+          }
+          return;
+        }
+
+        for (let j = 0; j < nSub; j++) {
+          if (usedSubs[j]) continue;
+          const sim = scoreMatrix[detIdx][j];
+          const minThreshold = subjectsArr[j].identityLocked ? 0.32 : 0.36;
+          if (sim >= minThreshold) {
+            usedSubs[j] = true;
+            currentPairs.push({ detIdx, subIdx: j, affinity: sim });
+            search(detIdx + 1, accScore + sim);
+            currentPairs.pop();
+            usedSubs[j] = false;
+          }
+        }
+        search(detIdx + 1, accScore + 0.35);
+      }
+
+      search(0, 0);
+      return bestPairs;
+    }
+
+    function assignDetectionsWithVisualReId(validDetections, now, visualSourceEl = null, mirror = false) {
+      const shouldExtractVisual =
+        visualSourceEl && (now - app.lastReidExtractTs >= 180 || app.crossingDetected || app.subjects.size === 0);
+
+      let cachedImgData = null;
+      if (shouldExtractVisual) {
+        app.lastReidExtractTs = now;
+        const ew = app.extractCanvas.width;
+        const eh = app.extractCanvas.height;
+        app.extractCtx.save();
+        if (mirror) {
+          app.extractCtx.translate(ew, 0);
+          app.extractCtx.scale(-1, 1);
+        }
+        app.extractCtx.drawImage(visualSourceEl, 0, 0, ew, eh);
+        app.extractCtx.restore();
+        cachedImgData = app.extractCtx.getImageData(0, 0, ew, eh).data;
+      }
+
+      for (const det of validDetections) {
+        if (shouldExtractVisual) {
+          det.clothing = extractTorsoClothingSignature(det.rawLS, det.rawRS, det.rawLH, det.rawRH, cachedImgData);
+          det.face = extractFacialSignature(det.kpNorm, det.rawLS, det.rawRS);
+        } else {
+          det.clothing = null;
+          det.face = null;
+        }
+      }
+
+      const knownSubjects = [...app.subjects.values()].filter(
+        (s) => s.active || s.everTrackedInSession || s.identityLocked || s.linkedDeviceId !== null
+      );
+
+      const optimalPairs = solveOptimalBipartiteAssignment(validDetections, knownSubjects);
+      const matchedSubjectIds = new Set();
+
+      for (const pair of optimalPairs) {
+        const det = validDetections[pair.detIdx];
+        const sub = knownSubjects[pair.subIdx];
+        det.matchedSubjectId = sub.id;
+        matchedSubjectIds.add(sub.id);
+      }
+
+      for (const det of validDetections) {
+        let subId = det.matchedSubjectId;
+        if (subId === null) {
+          let candidateId = 1;
+          while (candidateId <= 6) {
+            const existing = app.subjects.get(candidateId);
+            if (
+              !existing ||
+              (!existing.active &&
+                !existing.identityLocked &&
+                !existing.linkedDeviceId &&
+                !matchedSubjectIds.has(candidateId))
+            ) {
+              break;
+            }
+            candidateId++;
+          }
+          if (candidateId > 6) continue;
+          subId = candidateId;
+          matchedSubjectIds.add(subId);
+        }
+
+        const sub = getOrCreateSubject(subId);
+        const wasInactive = !sub.active;
+        sub.active = true;
+        sub.everTrackedInSession = true;
+        sub.lastSeen = now;
+        sub.assignedRoomId = app.activeRoomId;
+        sub.movenetTrackId = det.movenetId;
+        updateSubjectSmoothedTorso(sub, det.rawLS, det.rawRS, det.rawLH, det.rawRH, wasInactive);
+
+        // Enlace automático por Gesto "Mano Arriba"
+        if (app.gesturePairingDeviceId && det.hasRaisedHand) {
+          sub.handRaisedFrames += 1;
+          if (sub.handRaisedFrames >= 10) {
+            const devId = app.gesturePairingDeviceId;
+            app.gesturePairingDeviceId = null;
+            sub.handRaisedFrames = 0;
+            gesturePairBanner.classList.add('hidden');
+            assignDeviceToSubject(devId, sub.id);
+            toggleSubjectIdentityLock(sub.id, true);
+            const dev = app.devices.get(devId);
+            showToast(`✅ ${dev ? dev.name : 'Brazalete'} enlazado a ${sub.code}`, 'success');
+          }
+        } else {
+          sub.handRaisedFrames = 0;
+        }
+
+        // DETECCIÓN ESTRICTA DE CAÍDA (Evita falsas alarmas con personal sentado en mesa)
+        if (!app.demoMode && app.autoFallDetectionEnabled && !sub.manDown) {
+          if (det.hasRealHips) {
+            const midShX = (det.rawLS.x + det.rawRS.x) * 0.5;
+            const midShY = (det.rawLS.y + det.rawRS.y) * 0.5;
+            const midHipX = (det.rawLH.x + det.rawRH.x) * 0.5;
+            const midHipY = (det.rawLH.y + det.rawRH.y) * 0.5;
+
+            const dx = Math.abs(midHipX - midShX);
+            const dy = Math.abs(midHipY - midShY);
+            // Exigir torso verdaderamente horizontal (dx > dy * 1.75) Y cerca del nivel de suelo (midHipY > 0.58)
+            const isLyingFlat = dx > dy * 1.75 && midHipY > 0.58;
+
+            if (isLyingFlat) {
+              sub.horizontalFrames += 1;
+              if (sub.horizontalFrames >= 14) {
+                setSubjectManDown(sub, true, 'Postura horizontal en suelo confirmada');
+              }
+            } else {
+              sub.horizontalFrames = Math.max(0, sub.horizontalFrames - 2);
+            }
+          } else {
+            // Si la cadera está tapada por una mesa (personal sentado), NO disparar falsa caída
+            sub.horizontalFrames = 0;
+          }
+        }
+
+        evaluateSubjectSeverity(sub);
+
+        if (det.clothing && det.face) {
+          sub.clothingHist = det.clothing.hist;
+          sub.faceSig = det.face.sig;
+          if (!sub.identityLocked) {
+            sub.outfitColorHex = det.clothing.dominantHex;
+            sub.outfitColorName = det.clothing.dominantName;
+            sub.faceThumbnailUrl = det.face.thumbnailUrl;
+          }
+          const refHist = sub.identityLocked && sub.lockedClothingHist ? sub.lockedClothingHist : sub.clothingHist;
+          const refFace = sub.identityLocked && sub.lockedFaceSig ? sub.lockedFaceSig : sub.faceSig;
+          const cSim = computeHistogramSimilarity(det.clothing.hist, refHist);
+          const fSim = computeFacialSimilarity(det.face.sig, refFace);
+          const visualScore = (0.45 * cSim + 0.35 * fSim) / 0.80;
+          sub.reidConfidence = Math.round(Math.max(52, Math.min(99, visualScore * 100)));
+        }
+      }
+
+      // Liberar sujeto limpiamente si sale de cámara (sin disparar falsas caídas)
+      for (const sub of app.subjects.values()) {
+        if (sub.active && !sub.manDown && now - sub.lastSeen > 1100) {
+          sub.active = false;
+          sub.horizontalFrames = 0;
+          sub.hitTorsoRect = null;
+          sub.hitCardRect = null;
+        }
+      }
+    }
+
+    // =========================================================================
+    // 4. CÁMARA WEBRTC, STREAM WI-FI IP Y MOVENET
+    // =========================================================================
+    async function startCamera(specificDeviceId = null) {
+      if (app.demoMode || app.wifiStreamActive) return;
+      if (app.cameraStream) {
+        app.cameraStream.getTracks().forEach((t) => t.stop());
+        app.cameraStream = null;
+      }
+      app.cameraReady = false;
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setDemoMode(true);
+        return;
+      }
+
+      try {
+        const videoConstraints = specificDeviceId
+          ? { deviceId: { exact: specificDeviceId }, width: { ideal: 960 }, height: { ideal: 540 } }
+          : { facingMode: { ideal: app.facingMode }, width: { ideal: 960 }, height: { ideal: 540 } };
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: videoConstraints,
+        });
+        app.cameraStream = stream;
+        app.activeWebcamDeviceId = specificDeviceId || '';
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        app.cameraReady = true;
+        refreshAvailableWebcams();
+      } catch (err) {
+        showToast('Webcam no disponible. Activando Silueta Demo.', 'warning');
+        setDemoMode(true);
+      }
+    }
+
+    function setDemoMode(enabled) {
+      app.demoMode = enabled;
+      const btn = document.getElementById('btnToggleDemoMode');
+      if (enabled) {
+        disconnectWifiStream(false);
+        if (app.cameraStream) {
+          app.cameraStream.getTracks().forEach((t) => t.stop());
+          app.cameraStream = null;
+        }
+        app.cameraReady = false;
+        btn.classList.add('bg-emerald-500/20', 'text-emerald-200');
+        modelStatusBadge.textContent = `DEMO (${app.demoCount}X)`;
+      } else {
+        btn.classList.remove('bg-emerald-500/20', 'text-emerald-200');
+        modelStatusBadge.textContent = app.detectorReady ? 'MOVENET (6X)' : 'Cargando IA...';
+        const room = getActiveRoom();
+        startCamera(room?.cameraSource || null);
+      }
+    }
+
+    function connectWifiStream(rawUrl) {
+      if (!rawUrl) { showToast('URL de cámara Wi-Fi/IP vacía', 'warning'); return; }
+      if (app.demoMode) {
+        app.demoMode = false;
+        document.getElementById('btnToggleDemoMode').classList.remove('bg-emerald-500/20', 'text-emerald-200');
+      }
+      if (app.cameraStream) {
+        app.cameraStream.getTracks().forEach((t) => t.stop());
+        app.cameraStream = null;
+      }
+      app.cameraReady = false;
+
+      const targetUrl = rawUrl.toLowerCase().startsWith('rtsp://')
+        ? `http://localhost:5050/video_feed?url=${encodeURIComponent(rawUrl)}`
+        : rawUrl;
+
+      app.wifiCorsEnabled = true;
+      wifiImgEl.crossOrigin = 'anonymous';
+      wifiImgEl.onload = () => {
+        app.wifiStreamActive = true;
+        modelStatusBadge.textContent = 'CÁMARA WI-FI / IP';
+        showToast('Cámara Wi-Fi / IP conectada', 'success');
+      };
+      wifiImgEl.onerror = () => {
+        if (app.wifiCorsEnabled) {
+          app.wifiCorsEnabled = false;
+          wifiImgEl.removeAttribute('crossOrigin');
+          wifiImgEl.src = targetUrl;
+          return;
+        }
+        app.wifiStreamActive = false;
+        showToast('Sin respuesta de cámara IP/Wi-Fi. Verifica URL o puente cam_bridge.py.', 'error');
+      };
+      wifiImgEl.src = targetUrl;
+    }
+
+    function disconnectWifiStream(restartWebcam = true) {
+      wifiImgEl.onload = null;
+      wifiImgEl.onerror = null;
+      wifiImgEl.removeAttribute('src');
+      app.wifiStreamActive = false;
+      if (restartWebcam && !app.demoMode) {
+        const room = getActiveRoom();
+        startCamera(room?.cameraSource || null);
+      }
+    }
+
+    async function initMoveNetMultiPose() {
+      try {
+        if (typeof tf === 'undefined' || typeof poseDetection === 'undefined') {
+          modelStatusBadge.textContent = 'IA Offline';
+          return;
+        }
+        await tf.setBackend('webgl').catch(() => tf.setBackend('cpu'));
+        await tf.ready();
+
+        app.detector = await poseDetection.createDetector(
+          poseDetection.SupportedModels.MoveNet,
+          {
+            modelType: poseDetection.movenet.modelType.MULTIPOSE_LIGHTNING,
+            enableTracking: true,
+            trackerType: poseDetection.TrackerType.BoundingBox,
+          }
+        );
+        app.detectorReady = true;
+        if (!app.demoMode && !app.wifiStreamActive) {
+          modelStatusBadge.textContent = 'MOVENET (6X)';
+        }
+      } catch (err) {
+        modelStatusBadge.textContent = 'Modo Demo';
+      }
+    }
+
+    function matchPosesToPersistentSubjects(poses, vw, vh, now, visualEl, mirror) {
+      const validDetections = [];
+
+      for (const pose of poses) {
+        if ((pose.score ?? 1) < 0.24 || !pose.keypoints) continue;
+
+        const kpMap = {};
+        const kpNorm = {};
+        const normX = (px) => {
+          const nx = Math.max(0.02, Math.min(0.98, px / vw));
+          return mirror ? 1 - nx : nx;
+        };
+        const normY = (py) => Math.max(0.02, Math.min(0.98, py / vh));
+
+        for (const kp of pose.keypoints) {
+          kpMap[kp.name] = kp;
+          if ((kp.score ?? 0) > 0.24) kpNorm[kp.name] = { x: normX(kp.x), y: normY(kp.y) };
+        }
+
+        const ls = kpMap['left_shoulder'];
+        const rs = kpMap['right_shoulder'];
+        const hasLS = ls && (ls.score ?? 0) >= 0.25;
+        const hasRS = rs && (rs.score ?? 0) >= 0.25;
+
+        const headPoints = ['nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear']
+          .map((k) => kpNorm[k])
+          .filter(Boolean);
+
+        const lw = kpNorm['left_wrist'];
+        const rw = kpNorm['right_wrist'];
+        const refHeadY = kpNorm['nose'] ? kpNorm['nose'].y : (hasLS ? normY(ls.y) - 0.08 : 0.4);
+        const hasRaisedHand = Boolean((lw && lw.y < refHeadY) || (rw && rw.y < refHeadY));
+
+        let rawLS, rawRS;
+        if (hasLS && hasRS) {
+          rawLS = { x: normX(ls.x), y: normY(ls.y) };
+          rawRS = { x: normX(rs.x), y: normY(rs.y) };
+        } else if ((hasLS || hasRS) && headPoints.length >= 1) {
+          const visSh = hasLS ? { x: normX(ls.x), y: normY(ls.y) } : { x: normX(rs.x), y: normY(rs.y) };
+          const headCx = headPoints.reduce((a, p) => a + p.x, 0) / headPoints.length;
+          const dx = Math.abs(visSh.x - headCx) || 0.08;
+          rawLS = { x: Math.min(0.96, headCx + dx), y: visSh.y };
+          rawRS = { x: Math.max(0.04, headCx - dx), y: visSh.y };
+        } else if (headPoints.length >= 2) {
+          const headCx = headPoints.reduce((a, p) => a + p.x, 0) / headPoints.length;
+          const headCy = headPoints.reduce((a, p) => a + p.y, 0) / headPoints.length;
+          const estShoulderY = Math.min(0.92, headCy + 0.09);
+          rawLS = { x: Math.min(0.96, headCx + 0.075), y: estShoulderY };
+          rawRS = { x: Math.max(0.04, headCx - 0.075), y: estShoulderY };
+        } else {
+          continue;
+        }
+
+        const lh = kpMap['left_hip'];
+        const rh = kpMap['right_hip'];
+        const hasRealHips = Boolean(lh && (lh.score ?? 0) > 0.28 && rh && (rh.score ?? 0) > 0.28);
+
+        const rawLH = hasRealHips
+          ? { x: normX(lh.x), y: normY(lh.y) }
+          : { x: rawLS.x, y: Math.min(0.95, rawLS.y + 0.22) };
+        const rawRH = hasRealHips
+          ? { x: normX(rh.x), y: normY(rh.y) }
+          : { x: rawRS.x, y: Math.min(0.95, rawRS.y + 0.22) };
+
+        validDetections.push({
+          movenetId: pose.id ?? null,
+          kpNorm,
+          rawLS,
+          rawRS,
+          rawLH,
+          rawRH,
+          hasRealHips,
+          hasRaisedHand,
+          cx: (rawLS.x + rawRS.x + rawLH.x + rawRH.x) * 0.25,
+          cy: (rawLS.y + rawRS.y + rawLH.y + rawRH.y) * 0.25,
+          matchedSubjectId: null,
+        });
+      }
+
+      assignDetectionsWithVisualReId(validDetections, now, visualEl, mirror);
+    }
+
+    async function pumpMoveNetFrame(now) {
+      if (app.demoMode || app.manualAnchor || !app.detectorReady || !app.detector || app.detectorBusy) return;
+      // 65 ms (~15 FPS IA) para dejar 100% libre el renderizado de video a 60 FPS
+      if (now - app.lastInferenceTs < 65) return;
+
+      let inputEl = null;
+      let vw = 960, vh = 540, mirror = false;
+
+      if (app.wifiStreamActive && wifiImgEl.complete && wifiImgEl.naturalWidth > 0 && app.wifiCorsEnabled) {
+        inputEl = wifiImgEl;
+        vw = wifiImgEl.naturalWidth;
+        vh = wifiImgEl.naturalHeight;
+      } else if (app.cameraReady && videoEl.readyState >= 2) {
+        inputEl = videoEl;
+        vw = videoEl.videoWidth || 960;
+        vh = videoEl.videoHeight || 540;
+        mirror = app.facingMode === 'user';
+      }
+
+      if (!inputEl) return;
+
+      app.detectorBusy = true;
+      app.lastInferenceTs = now;
+
+      try {
+        const poses = await app.detector.estimatePoses(inputEl, { maxPoses: 6, flipHorizontal: false });
+        matchPosesToPersistentSubjects(poses, vw, vh, now, inputEl, mirror);
+      } catch (err) {
+      } finally {
+        app.detectorBusy = false;
+      }
+    }
+
+    // =========================================================================
+    // 5. CONECTOR UNIVERSAL DE BRAZALETES BLUETOOTH BLE
+    // =========================================================================
+    async function connectNewBleDevice(preferredSubjectId = null) {
+      if (!('bluetooth' in navigator)) {
+        showToast('Web Bluetooth requiere Chrome en localhost o HTTPS', 'error');
+        return;
+      }
+
+      try {
+        const acceptAll = document.getElementById('chkBleAcceptAll').checked;
+        const optionalServices = [
+          'heart_rate',
+          'health_thermometer',
+          'battery_service',
+          'device_information',
+          '0000ffe0-0000-1000-8000-00805f9b34fb',
+          '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+          '0000fee0-0000-1000-8000-00805f9b34fb',
+        ];
+
+        const requestOpts = acceptAll
+          ? { acceptAllDevices: true, optionalServices }
+          : {
+              filters: [
+                { services: ['heart_rate'] },
+                { services: [0x180d] },
+                { services: ['0000ffe0-0000-1000-8000-00805f9b34fb'] },
+                { services: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e'] },
+              ],
+              optionalServices,
+            };
+
+        const bleDevice = await navigator.bluetooth.requestDevice(requestOpts);
+        const deviceId = bleDevice.id || `ble_${Date.now()}`;
+        const deviceName = bleDevice.name || `Brazalete BLE #${app.devices.size + 1}`;
+
+        const server = await bleDevice.gatt.connect();
+        const deviceRecord = {
+          id: deviceId,
+          name: deviceName,
+          type: 'BALIZA_BLE',
+          gattDevice: bleDevice,
+          assignedSubjectId: null,
+          bpm: null,
+          rrMs: null,
+          spo2: null,
+          temp: null,
+          battery: null,
+        };
+
+        try {
+          const hrService = await server.getPrimaryService('heart_rate');
+          const hrChar = await hrService.getCharacteristic('heart_rate_measurement');
+          await hrChar.startNotifications();
+          hrChar.addEventListener('characteristicvaluechanged', (ev) => {
+            const val = ev.target.value;
+            const flags = val.getUint8(0);
+            const isUint16 = (flags & 0x01) !== 0;
+            const hr = isUint16 ? val.getUint16(1, true) : val.getUint8(1);
+            if (hr > 25 && hr < 245) {
+              deviceRecord.type = 'GATT_HR';
+              deviceRecord.bpm = hr;
+              deviceRecord.rrMs = Math.round(60000 / hr);
+              syncDeviceToAssignedSubject(deviceRecord);
+            }
+          });
+          deviceRecord.type = 'GATT_HR';
+        } catch (e) {}
+
+        try {
+          const batService = await server.getPrimaryService('battery_service');
+          const batChar = await batService.getCharacteristic('battery_level');
+          const batVal = await batChar.readValue();
+          deviceRecord.battery = batVal.getUint8(0);
+        } catch (e) {}
+
+        const uartPairs = [
+          ['0000ffe0-0000-1000-8000-00805f9b34fb', '0000ffe1-0000-1000-8000-00805f9b34fb'],
+          ['6e400001-b5a3-f393-e0a9-e50e24dcca9e', '6e400003-b5a3-f393-e0a9-e50e24dcca9e'],
+        ];
+        for (const [srvUuid, chrUuid] of uartPairs) {
+          try {
+            const uSrv = await server.getPrimaryService(srvUuid);
+            const uChr = await uSrv.getCharacteristic(chrUuid);
+            await uChr.startNotifications();
+            uChr.addEventListener('characteristicvaluechanged', (ev) => {
+              const text = new TextDecoder().decode(ev.target.value).trim();
+              const bpmMatch = text.match(/BPM[:=]\s*(\d+)/i);
+              const spo2Match = text.match(/SPO2[:=]\s*(\d+)/i);
+              const tempMatch = text.match(/TEMP[:=]\s*([\d.]+)/i);
+              if (bpmMatch) {
+                deviceRecord.type = 'UART_BIO';
+                deviceRecord.bpm = parseInt(bpmMatch[1], 10);
+                deviceRecord.rrMs = Math.round(60000 / Math.max(35, deviceRecord.bpm));
+              }
+              if (spo2Match) deviceRecord.spo2 = parseInt(spo2Match[1], 10);
+              if (tempMatch) deviceRecord.temp = parseFloat(tempMatch[1]);
+              syncDeviceToAssignedSubject(deviceRecord);
+            });
+          } catch (e) {}
+        }
+
+        bleDevice.addEventListener('gattserverdisconnected', () => disconnectDevice(deviceId, true));
+        app.devices.set(deviceId, deviceRecord);
+
+        let targetSubId = preferredSubjectId;
+        if (!targetSubId) {
+          const unlinked = [...app.subjects.values()].find((s) => !s.linkedDeviceId);
+          targetSubId = unlinked ? unlinked.id : 1;
+        }
+
+        assignDeviceToSubject(deviceId, targetSubId);
+        addAuditLog('ENLACE_BLE', `SUJETO #0${targetSubId}`, `Brazalete "${deviceName}" vinculado`);
+        showToast(`✅ Brazalete "${deviceName}" enlazado a SUJETO #0${targetSubId}`, 'success');
+      } catch (err) {
+        if (err.name !== 'NotFoundError') showToast(`Error Bluetooth: ${err.message}`, 'error');
+      }
+    }
+
+    function assignDeviceToSubject(deviceId, subjectId) {
+      for (const s of app.subjects.values()) {
+        if (s.linkedDeviceId === deviceId) s.linkedDeviceId = null;
+      }
+
+      const dev = deviceId ? app.devices.get(deviceId) : null;
+      if (dev && subjectId) {
+        const targetSub = getOrCreateSubject(subjectId);
+        if (targetSub.linkedDeviceId && targetSub.linkedDeviceId !== deviceId) {
+          const prevDev = app.devices.get(targetSub.linkedDeviceId);
+          if (prevDev) prevDev.assignedSubjectId = null;
+        }
+        dev.assignedSubjectId = subjectId;
+        targetSub.linkedDeviceId = deviceId;
+        syncDeviceToAssignedSubject(dev);
+      } else if (!deviceId && subjectId) {
+        const targetSub = app.subjects.get(subjectId);
+        if (targetSub && targetSub.linkedDeviceId) {
+          const prevDev = app.devices.get(targetSub.linkedDeviceId);
+          if (prevDev) prevDev.assignedSubjectId = null;
+          targetSub.linkedDeviceId = null;
+        }
+      }
+
+      renderDrawerContent();
+      updateSelectedSubjectBar();
+      updateHeaderSummary();
+    }
+
+    function disconnectDevice(deviceId, wasRemote = false) {
+      const dev = app.devices.get(deviceId);
+      if (!dev) return;
+      if (!wasRemote && dev.gattDevice?.gatt?.connected) {
+        try { dev.gattDevice.gatt.disconnect(); } catch (e) {}
+      }
+      for (const s of app.subjects.values()) {
+        if (s.linkedDeviceId === deviceId) s.linkedDeviceId = null;
+      }
+      app.devices.delete(deviceId);
+      renderDrawerContent();
+      updateSelectedSubjectBar();
+      updateHeaderSummary();
+      showToast(`Brazalete "${dev.name}" desconectado`, 'warning');
+    }
+
+    function syncDeviceToAssignedSubject(deviceRecord) {
+      if (!deviceRecord.assignedSubjectId) return;
+      const sub = app.subjects.get(deviceRecord.assignedSubjectId);
+      if (!sub) return;
+      if (typeof deviceRecord.bpm === 'number') {
+        sub.bpm = deviceRecord.bpm;
+        sub.targetBpm = deviceRecord.bpm;
+        sub.rrMs = deviceRecord.rrMs || Math.round(60000 / Math.max(35, deviceRecord.bpm));
+      }
+      if (typeof deviceRecord.spo2 === 'number') {
+        sub.spo2 = deviceRecord.spo2;
+        sub.targetSpo2 = deviceRecord.spo2;
+      }
+      if (typeof deviceRecord.temp === 'number') {
+        sub.temp = deviceRecord.temp;
+        sub.targetTemp = deviceRecord.temp;
+      }
+      evaluateSubjectSeverity(sub);
+    }
+
+    function startGesturePairingMode(deviceId = null) {
+      let targetDevId = deviceId;
+      if (!targetDevId) {
+        const firstDev = [...app.devices.values()][0];
+        if (!firstDev) {
+          showToast('Primero conecta un brazalete BLE', 'warning');
+          return;
+        }
+        targetDevId = firstDev.id;
+      }
+
+      const dev = app.devices.get(targetDevId);
+      app.gesturePairingDeviceId = targetDevId;
+      closeDrawer();
+      switchMainTab('visor');
+      document.getElementById('gesturePairText').textContent =
+        `ENLACE VISUAL (${dev ? dev.name : 'Brazalete'}): Levanta la mano frente a la cámara...`;
+      gesturePairBanner.classList.remove('hidden');
+    }
+
+    document.getElementById('btnCancelGesturePair').addEventListener('click', () => {
+      app.gesturePairingDeviceId = null;
+      gesturePairBanner.classList.add('hidden');
+    });
+
+    // =========================================================================
+    // 6. MOTOR FISIOLÓGICO, ONDA ECG P-QRS-T Y AUDIO
+    // =========================================================================
+    function playPulseBeep(isCritical) {
+      if (!app.audioEnabled) return;
+      try {
+        if (!app.audioCtx) app.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (app.audioCtx.state === 'suspended') app.audioCtx.resume();
+        const osc = app.audioCtx.createOscillator();
+        const gain = app.audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = isCritical ? 960 : 780;
+        const t = app.audioCtx.currentTime;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.exponentialRampToValueAtTime(0.055, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+        osc.connect(gain);
+        gain.connect(app.audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + 0.085);
+      } catch (e) {}
+    }
+
+    function computeEcgWave(phase) {
+      const g = (x, mu, sig, amp) => amp * Math.exp(-0.5 * Math.pow((x - mu) / sig, 2));
+      return (
+        g(phase, 0.16, 0.032, 0.16) +
+        g(phase, 0.34, 0.010, -0.18) +
+        g(phase, 0.37, 0.011, 1.00) +
+        g(phase, 0.40, 0.012, -0.26) +
+        g(phase, 0.64, 0.048, 0.28)
+      );
+    }
+
+    function stepAllSubjectsPhysiology(dt, now) {
+      const audioTargetId = app.selectedSubjectId || 1;
+      for (const sub of app.subjects.values()) {
+        const linkedDev = sub.linkedDeviceId ? app.devices.get(sub.linkedDeviceId) : null;
+        const hasLiveHr = linkedDev && typeof linkedDev.bpm === 'number';
+
+        if (!hasLiveHr) {
+          const wave = Math.sin(now * 0.0013 + sub.id * 1.7) * 2.0;
+          sub.bpm += (sub.targetBpm + wave - sub.bpm) * 0.12;
+          sub.rrMs = Math.round(60000 / Math.max(35, sub.bpm));
+          sub.spo2 = Math.round(sub.targetSpo2);
+          sub.temp = sub.targetTemp;
+        }
+        evaluateSubjectSeverity(sub);
+
+        const bps = Math.max(30, sub.bpm) / 60;
+        const prevPhase = sub.ecgPhase;
+        sub.ecgPhase = (sub.ecgPhase + bps * dt) % 1.0;
+
+        if (prevPhase < 0.37 && sub.ecgPhase >= 0.37) {
+          sub.beatScale = 1.35;
+          if (sub.active && sub.id === audioTargetId) playPulseBeep(sub.severity === 'critical');
+        }
+
+        sub.beatScale = lerp(sub.beatScale, 1.0, 0.16);
+        sub.ecgBuffer[sub.ecgCursor] = computeEcgWave(sub.ecgPhase);
+        sub.ecgCursor = (sub.ecgCursor + 1) % sub.ecgBuffer.length;
+      }
+    }
+
+    // =========================================================================
+    // 7. RENDERIZADO DE ESCENA Y HUD AR (LIGERO Y FLUIDO)
+    // =========================================================================
+    function drawTacticalGrid(w, h, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      const step = 44;
+      ctx.beginPath();
+      for (let x = 0; x < w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+      for (let y = 0; y < h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawCoverMedia(mediaEl, mediaW, mediaH, canvasW, canvasH, mirror = false) {
+      const scale = Math.max(canvasW / mediaW, canvasH / mediaH);
+      const dw = mediaW * scale;
+      const dh = mediaH * scale;
+      const ox = (canvasW - dw) * 0.5;
+      const oy = (canvasH - dh) * 0.5;
+
+      ctx.save();
+      if (mirror) {
+        ctx.translate(canvasW, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(mediaEl, ox, oy, dw, dh);
+      ctx.restore();
+    }
+
+    function drawVideoOrDemoBackground(w, h, now) {
+      ctx.fillStyle = '#030712';
+      ctx.fillRect(0, 0, w, h);
+
+      if (app.demoMode) {
+        renderDemoMultiSilhouettes(w, h, now);
+        return;
+      }
+      if (app.wifiStreamActive && wifiImgEl.complete && wifiImgEl.naturalWidth > 0) {
+        drawCoverMedia(wifiImgEl, wifiImgEl.naturalWidth, wifiImgEl.naturalHeight, w, h, false);
+        return;
+      }
+      if (app.cameraReady && videoEl.readyState >= 2) {
+        drawCoverMedia(videoEl, videoEl.videoWidth || 960, videoEl.videoHeight || 540, w, h, app.facingMode === 'user');
+        return;
+      }
+      drawTacticalGrid(w, h, 'rgba(0, 240, 255, 0.06)');
+    }
+
+    function renderDemoMultiSilhouettes(w, h, now) {
+      ctx.fillStyle = '#070f1d';
+      ctx.fillRect(0, 0, w, h);
+      drawTacticalGrid(w, h, 'rgba(0, 240, 255, 0.06)');
+
+      const count = app.demoCount;
+      const crossPhase = now * 0.0011;
+      let xCenters = count === 1
+        ? [0.5]
+        : count === 2
+        ? app.demoCrossingSim ? [0.5 - Math.cos(crossPhase) * 0.21, 0.5 + Math.cos(crossPhase) * 0.21] : [0.31, 0.69]
+        : app.demoCrossingSim ? [0.5 - Math.cos(crossPhase) * 0.28, 0.5 + Math.sin(crossPhase * 0.8) * 0.14, 0.5 + Math.cos(crossPhase) * 0.28] : [0.20, 0.50, 0.80];
+
+      for (const sub of app.subjects.values()) {
+        if (sub.id > count) { sub.active = false; sub.hitTorsoRect = null; sub.hitCardRect = null; }
+      }
+
+      const isCompact = w < 640;
+      const halfSh = count === 1 ? (isCompact ? 0.15 : 0.095) : count === 2 ? (isCompact ? 0.11 : 0.075) : isCompact ? 0.085 : 0.062;
+      const halfHip = halfSh * 0.72;
+      const px = (nx) => nx * w;
+      const py = (ny) => ny * h;
+      const demoDetections = [];
+
+      for (let idx = 0; idx < count; idx++) {
+        const subId = idx + 1;
+        const subObj = getOrCreateSubject(subId);
+        const style = DEMO_SUBJECT_STYLES[(subId - 1) % DEMO_SUBJECT_STYLES.length];
+        const theme = SEVERITY_THEMES[subObj.severity];
+
+        if (subObj.manDown) {
+          const groundY = 0.69;
+          const cx = xCenters[idx];
+          const headR = Math.min(w, h) * 0.044;
+          const headX = px(cx) - 82;
+          const headY = py(groundY) - 10;
+
+          const rawLS = { x: cx - 0.04, y: groundY - 0.05 };
+          const rawRS = { x: cx - 0.04, y: groundY + 0.03 };
+          const rawLH = { x: cx + 0.09, y: groundY - 0.04 };
+          const rawRH = { x: cx + 0.09, y: groundY + 0.03 };
+
+          ctx.save();
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(px(cx) + 10, py(groundY), 125, 42, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = style.shirtHex;
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.roundRect(px(cx) - 56, py(groundY) - 24, 105, 36, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = style.skinHex;
+          ctx.beginPath();
+          ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          demoDetections.push({
+            movenetId: subId,
+            kpNorm: { nose: { x: headX / w, y: headY / h } },
+            rawLS, rawRS, rawLH, rawRH,
+            hasRealHips: true,
+            cx, cy: groundY,
+            matchedSubjectId: subId,
+          });
+        } else {
+          const sway = app.demoCrossingSim ? 0 : Math.sin(now * 0.0012 + subId * 2.1) * 0.012;
+          const cx = xCenters[idx] + sway;
+          const shY = 0.41;
+          const hipY = 0.70;
+
+          const rawLS = { x: cx + halfSh, y: shY };
+          const rawRS = { x: cx - halfSh, y: shY };
+          const rawLH = { x: cx + halfHip, y: hipY };
+          const rawRH = { x: cx - halfHip, y: hipY };
+
+          const headR = Math.min(w, h) * (count === 3 ? 0.044 : 0.056);
+          const headY = py(shY) - headR * 1.72;
+
+          ctx.save();
+          ctx.fillStyle = style.shirtHex;
+          ctx.strokeStyle = theme.primary;
+          ctx.lineWidth = 2.2;
+
+          ctx.beginPath();
+          ctx.moveTo(px(cx) - headR * 0.36, headY + headR * 0.9);
+          ctx.lineTo(px(rawRS.x) - 10, py(rawRS.y) + 6);
+          ctx.lineTo(px(rawRH.x) - 8, py(rawRH.y) + 32);
+          ctx.lineTo(px(rawLH.x) + 8, py(rawLH.y) + 32);
+          ctx.lineTo(px(rawLS.x) + 10, py(rawLS.y) + 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = style.skinHex;
+          ctx.beginPath();
+          ctx.arc(px(cx), headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = theme.primary;
+          ctx.beginPath();
+          ctx.arc(px(cx), headY - headR * 0.28, headR * 1.06, Math.PI, 0);
+          ctx.fill();
+          ctx.restore();
+
+          demoDetections.push({
+            movenetId: subId,
+            kpNorm: {
+              nose: { x: cx, y: (headY + headR * 0.15) / h },
+              left_eye: { x: cx + (headR * 0.34) / w, y: (headY - headR * 0.08) / h },
+              right_eye: { x: cx - (headR * 0.34) / w, y: (headY - headR * 0.08) / h },
+            },
+            rawLS, rawRS, rawLH, rawRH,
+            hasRealHips: true,
+            cx: (rawLS.x + rawRS.x + rawLH.x + rawRH.x) * 0.25,
+            cy: (rawLS.y + rawRS.y + rawLH.y + rawRH.y) * 0.25,
+            matchedSubjectId: null,
+          });
+        }
+      }
+
+      assignDetectionsWithVisualReId(demoDetections, now, arCanvas, false);
+    }
+
+    function roundRectPath(targetCtx, x, y, w, h, r) {
+      targetCtx.beginPath();
+      targetCtx.moveTo(x + r, y);
+      targetCtx.lineTo(x + w - r, y);
+      targetCtx.quadraticCurveTo(x + w, y, x + w, y + r);
+      targetCtx.lineTo(x + w, y + h - r);
+      targetCtx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      targetCtx.lineTo(x + r, y + h);
+      targetCtx.quadraticCurveTo(x, y + h, x, y + h - r);
+      targetCtx.lineTo(x, y + r);
+      targetCtx.quadraticCurveTo(x, y, x + r, y);
+      targetCtx.closePath();
+    }
+
+    function drawScanningReticle(w, h, now) {
+      const cx = w * 0.5;
+      const cy = h * 0.48;
+      const r = Math.min(w, h) * 0.14;
+      const rot = now * 0.0015;
+      const activeRoom = getActiveRoom();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, rot + (i * Math.PI) / 2, rot + (i * Math.PI) / 2 + 0.85);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 12px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`SUPERVISANDO: ${activeRoom ? activeRoom.name.toUpperCase() : 'CUARTO 1'}`, 0, r + 24);
+      ctx.restore();
+    }
+
+    function drawTorsoOverlayAndHeart(subject, w, h, theme) {
+      const L = subject.landmarks;
+      const pts = {
+        ls: { x: L.leftShoulder.x * w, y: L.leftShoulder.y * h },
+        rs: { x: L.rightShoulder.x * w, y: L.rightShoulder.y * h },
+        lh: { x: L.leftHip.x * w, y: L.leftHip.y * h },
+        rh: { x: L.rightHip.x * w, y: L.rightHip.y * h },
+        st: { x: L.sternum.x * w, y: L.sternum.y * h },
+        ht: { x: L.heart.x * w, y: L.heart.y * h },
+      };
+
+      const minX = Math.min(pts.rs.x, pts.rh.x, pts.ls.x, pts.lh.x) - 22;
+      const maxX = Math.max(pts.rs.x, pts.rh.x, pts.ls.x, pts.lh.x) + 22;
+      const minY = Math.min(pts.rs.y, pts.ls.y, pts.rh.y, pts.lh.y) - 24;
+      const maxY = Math.max(pts.rs.y, pts.ls.y, pts.rh.y, pts.lh.y) + 22;
+      subject.hitTorsoRect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+
+      const isSelected = app.selectedSubjectId === subject.id;
+
+      ctx.save();
+      ctx.strokeStyle = theme.primary;
+      ctx.lineWidth = isSelected ? 2.6 : 1.8;
+      ctx.beginPath();
+      ctx.moveTo(pts.rs.x, pts.rs.y);
+      ctx.lineTo(pts.ls.x, pts.ls.y);
+      ctx.lineTo(pts.lh.x, pts.lh.y);
+      ctx.lineTo(pts.rh.x, pts.rh.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(pts.ht.x, pts.ht.y);
+      ctx.scale(subject.beatScale, subject.beatScale);
+      const s = 12;
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.85);
+      ctx.bezierCurveTo(-s * 1.4, -s * 0.1, -s * 1.3, -s * 1.15, 0, -s * 0.45);
+      ctx.bezierCurveTo(s * 1.3, -s * 1.15, s * 1.4, -s * 0.1, 0, s * 0.85);
+      ctx.closePath();
+      ctx.fillStyle = theme.primary;
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.restore();
+
+      return pts;
+    }
+
+    function renderFourCardFocusHud(subject, pts, width, height, theme) {
+      const isCompact = width < 560;
+      const cardW = isCompact ? Math.min(156, width * 0.43) : 208;
+      const cardH = isCompact ? 72 : 82;
+      const margin = isCompact ? 10 : 24;
+      const minY = app.hudMinimized ? 20 : isCompact ? 148 : 154;
+      const maxY = app.hudMinimized ? height - cardH - 20 : height - (isCompact ? 156 : 170) - cardH;
+
+      const clampX = (x) => Math.max(margin, Math.min(width - cardW - margin, x));
+      const clampY = (y) => Math.max(minY, Math.min(maxY, y));
+      const spreadX = isCompact ? width * 0.25 : Math.min(265, width * 0.24);
+
+      const cardFC = { x: clampX(pts.st.x - spreadX - cardW * 0.55), y: clampY(pts.st.y - cardH * 0.95), w: cardW, h: cardH };
+      const cardSpO2 = { x: clampX(pts.st.x + spreadX - cardW * 0.45), y: clampY(pts.st.y - cardH * 0.95), w: cardW, h: cardH };
+      const cardTemp = { x: clampX(pts.st.x - spreadX - cardW * 0.55), y: clampY(pts.st.y + cardH * 0.45), w: cardW, h: cardH };
+      const cardStatus = { x: clampX(pts.st.x + spreadX - cardW * 0.45), y: clampY(pts.st.y + cardH * 0.45), w: cardW, h: cardH };
+
+      subject.hitCardRect = {
+        x: Math.min(cardFC.x, cardTemp.x),
+        y: Math.min(cardFC.y, cardSpO2.y),
+        w: Math.max(cardSpO2.x + cardW, cardStatus.x + cardW) - Math.min(cardFC.x, cardTemp.x),
+        h: Math.max(cardTemp.y + cardH, cardStatus.y + cardH) - Math.min(cardFC.y, cardSpO2.y),
+      };
+
+      const drawBase = (rect) => {
+        ctx.save();
+        ctx.fillStyle = theme.cardBg;
+        ctx.strokeStyle = theme.border;
+        ctx.lineWidth = 1.6;
+        roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = theme.primary;
+        ctx.fillRect(rect.x + 10, rect.y, 28, 3);
+        ctx.restore();
+      };
+
+      const linkedDev = subject.linkedDeviceId ? app.devices.get(subject.linkedDeviceId) : null;
+
+      drawBase(cardFC);
+      ctx.save();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 9.5px "JetBrains Mono", monospace';
+      ctx.fillText('FRECUENCIA (FC)', cardFC.x + 10, cardFC.y + 16);
+      ctx.fillStyle = theme.primary;
+      ctx.font = `800 ${isCompact ? 24 : 28}px "JetBrains Mono", monospace`;
+      ctx.fillText(`${Math.round(subject.bpm)}`, cardFC.x + 10, cardFC.y + 47);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.fillText('BPM', cardFC.x + 66, cardFC.y + 47);
+      ctx.fillStyle = linkedDev ? '#00f0ff' : '#94a3b8';
+      ctx.font = '600 9.5px "JetBrains Mono", monospace';
+      ctx.fillText(linkedDev ? `⌚ ${linkedDev.name.slice(0, 18)}` : `RR: ${subject.rrMs} ms • ${subject.code}`, cardFC.x + 10, cardFC.y + cardFC.h - 9);
+      ctx.restore();
+
+      drawBase(cardSpO2);
+      ctx.save();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 9.5px "JetBrains Mono", monospace';
+      ctx.fillText('OXIGENACIÓN SpO₂', cardSpO2.x + 10, cardSpO2.y + 16);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${isCompact ? 24 : 28}px "JetBrains Mono", monospace`;
+      ctx.fillText(`${subject.spo2}%`, cardSpO2.x + 10, cardSpO2.y + 47);
+      const barX = cardSpO2.x + 10, barY = cardSpO2.y + cardSpO2.h - 14, barW = cardSpO2.w - 20;
+      const fillRatio = Math.max(0, Math.min(1, (subject.spo2 - 80) / 20));
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      roundRectPath(ctx, barX, barY, barW, 5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = theme.primary;
+      roundRectPath(ctx, barX, barY, barW * fillRatio, 5, 2.5);
+      ctx.fill();
+      ctx.restore();
+
+      drawBase(cardTemp);
+      ctx.save();
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 9.5px "JetBrains Mono", monospace';
+      ctx.fillText('TEMP. & PERMISO OT', cardTemp.x + 10, cardTemp.y + 16);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${isCompact ? 22 : 25}px "JetBrains Mono", monospace`;
+      ctx.fillText(`${subject.temp.toFixed(1)}°C`, cardTemp.x + 10, cardTemp.y + 47);
+      ctx.fillStyle = theme.primary;
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.fillText(`${subject.otPermit} · ${subject.otUpdated ? 'VIGENTE' : 'VENCIDA'}`, cardTemp.x + 10, cardTemp.y + cardTemp.h - 9);
+      ctx.restore();
+
+      drawBase(cardStatus);
+      ctx.save();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '700 9.5px "JetBrains Mono", monospace';
+      ctx.fillText(`${subject.name.toUpperCase()} ${subject.identityLocked ? '🔒' : ''}`, cardStatus.x + 10, cardStatus.y + 16);
+      ctx.fillStyle = theme.primary;
+      ctx.font = `800 ${isCompact ? 11 : 12.5}px "JetBrains Mono", monospace`;
+      ctx.fillText(subject.diagnosis, cardStatus.x + 10, cardStatus.y + 42);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 9.5px "JetBrains Mono", monospace';
+      ctx.fillText(`Docs: ${subject.docsUpdated ? 'EN REGLA' : 'DESACTUALIZADA'}`, cardStatus.x + 10, cardStatus.y + cardStatus.h - 9);
+      ctx.restore();
+    }
+
+    function resolveCardLayout(activeSubjects, w, h) {
+      const isCompact = w < 640;
+      const cardW = isCompact ? Math.min(180, Math.max(148, w * 0.45)) : 220;
+      const cardH = 114;
+      const margin = 10;
+      const minY = app.hudMinimized ? 20 : isCompact ? 142 : 148;
+      const maxY = app.hudMinimized ? h - cardH - 20 : h - (isCompact ? 142 : 154) - cardH;
+
+      const placements = activeSubjects.map((sub) => {
+        const sx = sub.landmarks.sternum.x * w;
+        const sy = sub.landmarks.sternum.y * h;
+        const preferLeft = sx > w * 0.55;
+        const rawX = preferLeft ? sx - cardW - 22 : sx + 22;
+        const rawY = sub.manDown ? sy - cardH - 35 : sy - cardH * 0.55;
+
+        return {
+          subject: sub,
+          x: Math.max(margin, Math.min(w - cardW - margin, rawX)),
+          y: Math.max(minY, Math.min(maxY, rawY)),
+          w: cardW,
+          h: cardH,
+        };
+      });
+
+      for (let iter = 0; iter < 5; iter++) {
+        for (let i = 0; i < placements.length; i++) {
+          for (let j = i + 1; j < placements.length; j++) {
+            const a = placements[i], b = placements[j];
+            const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+            const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            if (overlapX > -6 && overlapY > -6) {
+              const pushY = (overlapY + 10) * 0.5;
+              if (a.y <= b.y) {
+                a.y = Math.max(minY, a.y - pushY);
+                b.y = Math.min(maxY, b.y + pushY);
+              } else {
+                b.y = Math.max(minY, b.y - pushY);
+                a.y = Math.min(maxY, a.y + pushY);
+              }
+            }
+          }
+        }
+      }
+      return placements;
+    }
+
+    function drawSubjectArCard(placement, theme) {
+      const { subject, x, y, w, h } = placement;
+      subject.hitCardRect = { x, y, w, h };
+
+      const isSelected = app.selectedSubjectId === subject.id;
+      const linkedDev = subject.linkedDeviceId ? app.devices.get(subject.linkedDeviceId) : null;
+      const anchorX = subject.landmarks.sternum.x * arCanvas.clientWidth;
+      const anchorY = subject.landmarks.sternum.y * arCanvas.clientHeight;
+      const cardCenterY = y + h * 0.5;
+      const targetX = Math.max(x, Math.min(x + w, anchorX));
+      const targetY = cardCenterY < anchorY ? y + h : y;
+      const midY = anchorY + (targetY - anchorY) * 0.5;
+
+      ctx.save();
+      ctx.strokeStyle = theme.primary;
+      ctx.lineWidth = isSelected ? 2.2 : 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(anchorX, anchorY);
+      ctx.lineTo(anchorX, midY);
+      ctx.lineTo(targetX, targetY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = theme.cardBg;
+      ctx.strokeStyle = isSelected ? '#ffffff' : theme.border;
+      ctx.lineWidth = isSelected ? 2.4 : 1.8;
+      roundRectPath(ctx, x, y, w, h, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = theme.primary;
+      ctx.fillRect(x + 10, y, w - 20, 3.5);
+
+      const lockIcon = subject.identityLocked ? '🔒' : '🔓';
+      const headerTitle = `${subject.code} • ${subject.name} ${lockIcon}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 9.5px "JetBrains Mono", monospace';
+      const maxHeaderChars = Math.floor((w - 16) / 5.6);
+      ctx.fillText(headerTitle.length > maxHeaderChars ? headerTitle.slice(0, maxHeaderChars - 1) + '…' : headerTitle, x + 9, y + 16);
+
+      ctx.fillStyle = linkedDev ? '#00f0ff' : '#94a3b8';
+      ctx.font = '700 8.5px "JetBrains Mono", monospace';
+      const bleLine = linkedDev ? `⌚ ${linkedDev.name}` : '⌚ Sin brazalete BLE';
+      ctx.fillText(bleLine.slice(0, 26), x + 9, y + 28);
+
+      ctx.fillStyle = theme.primary;
+      ctx.font = '800 9px "JetBrains Mono", monospace';
+      const diagText = subject.diagnosis;
+      const maxDiagChars = Math.floor((w - 16) / 5.3);
+      ctx.fillText(diagText.length > maxDiagChars ? diagText.slice(0, maxDiagChars - 1) + '…' : diagText, x + 9, y + 41);
+
+      const rowY = y + 65;
+      ctx.fillStyle = theme.primary;
+      ctx.font = '800 18px "JetBrains Mono", monospace';
+      ctx.fillText(`${Math.round(subject.bpm)}`, x + 9, rowY);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 8.5px "JetBrains Mono", monospace';
+      ctx.fillText('BPM', x + 46, rowY - 6);
+
+      const rightColX = x + Math.max(88, w * 0.50);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10.5px "JetBrains Mono", monospace';
+      ctx.fillText(`SpO₂ ${subject.spo2}%`, rightColX, rowY - 7);
+      ctx.fillText(`${subject.temp.toFixed(1)}°C`, rightColX, rowY + 5);
+
+      const miniX = x + 9, miniY = y + 74, miniW = w - 18, miniH = h - 81;
+      ctx.fillStyle = 'rgba(2, 6, 18, 0.72)';
+      roundRectPath(ctx, miniX, miniY, miniW, miniH, 6);
+      ctx.fill();
+
+      const buf = subject.ecgBuffer;
+      const len = buf.length;
+      const stepX = (miniW - 6) / (len - 1);
+      const baseY = miniY + miniH * 0.66;
+      const amp = miniH * 0.44;
+
+      ctx.strokeStyle = theme.ecg;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < len; i++) {
+        const px = miniX + 3 + i * stepX;
+        const py = baseY - buf[i] * amp;
+        if (i === 0 || Math.abs(i - subject.ecgCursor) <= 2) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function renderEcgMultiCanvas(activeSubjects) {
+      if (app.hudMinimized) return;
+      const w = ecgMultiCanvas.width;
+      const h = ecgMultiCanvas.height;
+      if (w <= 0 || h <= 0) return;
+
+      ecgCtx.clearRect(0, 0, w, h);
+
+      let channels = activeSubjects;
+      if (app.ecgSelectedChannel !== 'all') {
+        const single = app.subjects.get(Number(app.ecgSelectedChannel));
+        channels = single ? [single] : activeSubjects;
+      }
+
+      if (channels.length === 0) {
+        ecgCtx.fillStyle = '#64748b';
+        ecgCtx.font = '600 11px "JetBrains Mono", monospace';
+        ecgCtx.fillText('Esperando sujetos para trazado ECG Derivación II...', 12, h * 0.56);
+        return;
+      }
+
+      const slotW = w / channels.length;
+
+      channels.forEach((sub, idx) => {
+        const x0 = idx * slotW;
+        const padX = 8;
+        const drawW = slotW - padX * 2;
+        const baseY = h * 0.64;
+        const amp = h * 0.44;
+        const buf = sub.ecgBuffer;
+        const len = buf.length;
+        const stepX = drawW / (len - 1);
+
+        const lineColor = SEVERITY_THEMES[sub.severity].primary;
+        ecgCtx.fillStyle = lineColor;
+        ecgCtx.font = '700 9.5px "JetBrains Mono", monospace';
+        ecgCtx.fillText(`${sub.code} (${Math.round(sub.bpm)} BPM)`, x0 + padX, 12);
+
+        ecgCtx.save();
+        ecgCtx.strokeStyle = lineColor;
+        ecgCtx.lineWidth = 1.8;
+        ecgCtx.beginPath();
+        for (let i = 0; i < len; i++) {
+          const px = x0 + padX + i * stepX;
+          const py = baseY - buf[i] * amp;
+          if (i === 0 || Math.abs(i - sub.ecgCursor) <= 2) ecgCtx.moveTo(px, py);
+          else ecgCtx.lineTo(px, py);
+        }
+        ecgCtx.stroke();
+        ecgCtx.restore();
+      });
+    }
+
+    function detectHorizontalCrossing(activeSubjects) {
+      if (activeSubjects.length < 2) return false;
+      for (let i = 0; i < activeSubjects.length; i++) {
+        for (let j = i + 1; j < activeSubjects.length; j++) {
+          const a = activeSubjects[i].landmarks;
+          const b = activeSubjects[j].landmarks;
+          const aMinX = Math.min(a.rightShoulder.x, a.rightHip.x);
+          const aMaxX = Math.max(a.leftShoulder.x, a.leftHip.x);
+          const bMinX = Math.min(b.rightShoulder.x, b.rightHip.x);
+          const bMaxX = Math.max(b.leftShoulder.x, b.leftHip.x);
+          if (Math.min(aMaxX, bMaxX) - Math.max(aMinX, bMinX) > -0.02) return true;
+        }
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // 8. BUCLE PRINCIPAL DE RENDERIZADO (FLUIDO A 60 FPS)
+    // =========================================================================
+    let lastFrameTs = performance.now();
+    let fpsFrames = 0;
+    let lastFpsSampleTs = performance.now();
+
+    function mainRenderLoop(now) {
+      const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+      lastFrameTs = now;
+
+      const w = arCanvas.width;
+      const h = arCanvas.height;
+
+      stepAllSubjectsPhysiology(dt, now);
+      pumpMoveNetFrame(now);
+
+      if (app.activeTab === 'visor') {
+        drawVideoOrDemoBackground(w, h, now);
+
+        if (app.manualAnchor) {
+          const s1 = getOrCreateSubject(1);
+          s1.active = true;
+          s1.lastSeen = now;
+          if (s1.manDown) {
+            updateSubjectSmoothedTorso(s1, { x: 0.42, y: 0.62 }, { x: 0.42, y: 0.70 }, { x: 0.58, y: 0.62 }, { x: 0.58, y: 0.70 });
+          } else {
+            updateSubjectSmoothedTorso(s1, { x: 0.62, y: 0.38 }, { x: 0.38, y: 0.38 }, { x: 0.59, y: 0.68 }, { x: 0.41, y: 0.68 });
+          }
+        }
+
+        const activeSubjects = [...app.subjects.values()].filter((s) => s.active);
+        const isCrossing = detectHorizontalCrossing(activeSubjects);
+        if (isCrossing !== app.crossingDetected) {
+          app.crossingDetected = isCrossing;
+          crossingAlertBanner.classList.toggle('hidden', !isCrossing || app.hudMinimized);
+        }
+
+        let topSeverity = 'normal';
+        for (const s of activeSubjects) {
+          if (s.severity === 'critical') { topSeverity = 'critical'; break; }
+          if (s.severity === 'warning') topSeverity = 'warning';
+        }
+        const globalTheme = SEVERITY_THEMES[topSeverity];
+        globalStatusOrb.style.backgroundColor = globalTheme.primary;
+
+        if (activeSubjects.length === 0) {
+          drawScanningReticle(w, h, now);
+        } else if (activeSubjects.length === 1 || app.manualAnchor) {
+          const sub = activeSubjects[0];
+          const theme = SEVERITY_THEMES[sub.severity];
+          const pts = drawTorsoOverlayAndHeart(sub, w, h, theme);
+          renderFourCardFocusHud(sub, pts, w, h, theme);
+        } else if (app.forceFourCardFocus && app.selectedSubjectId && app.subjects.get(app.selectedSubjectId)?.active) {
+          activeSubjects.forEach((sub) => {
+            const theme = SEVERITY_THEMES[sub.severity];
+            const pts = drawTorsoOverlayAndHeart(sub, w, h, theme);
+            if (sub.id === app.selectedSubjectId) renderFourCardFocusHud(sub, pts, w, h, theme);
+          });
+        } else {
+          activeSubjects.forEach((sub) => {
+            const theme = SEVERITY_THEMES[sub.severity];
+            drawTorsoOverlayAndHeart(sub, w, h, theme);
+          });
+
+          const placements = resolveCardLayout(activeSubjects, w, h);
+          placements.forEach((pl) => {
+            const theme = SEVERITY_THEMES[pl.subject.severity];
+            drawSubjectArCard(pl, theme);
+          });
+        }
+
+        renderEcgMultiCanvas(activeSubjects);
+        updateHeaderSummary(activeSubjects.length);
+      }
+
+      fpsFrames++;
+      if (now - lastFpsSampleTs >= 1000) {
+        fpsBadge.textContent = `${Math.round((fpsFrames * 1000) / (now - lastFpsSampleTs))} FPS`;
+        fpsFrames = 0;
+        lastFpsSampleTs = now;
+      }
+
+      requestAnimationFrame(mainRenderLoop);
+    }
+
+    // =========================================================================
+    // 9. INTERACCIÓN TÁCTIL EN CANVAS Y CONTROLES OT / DOCS / BLE
+    // =========================================================================
+    arCanvas.addEventListener('pointerdown', (ev) => {
+      if (app.activeTab !== 'visor') return;
+      const rect = arCanvas.getBoundingClientRect();
+      const px = ev.clientX - rect.left;
+      const py = ev.clientY - rect.top;
+
+      let clickedSubId = null;
+      for (const sub of app.subjects.values()) {
+        if (!sub.active) continue;
+        const c = sub.hitCardRect;
+        const t = sub.hitTorsoRect;
+        const inCard = c && px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h;
+        const inTorso = t && px >= t.x && px <= t.x + t.w && py >= t.y && py <= t.y + t.h;
+        if (inCard || inTorso) { clickedSubId = sub.id; break; }
+      }
+
+      app.selectedSubjectId = clickedSubId;
+      if (clickedSubId && app.hudMinimized) {
+        setHudMinimized(false);
+      }
+      updateSelectedSubjectBar();
+    });
+
+    function updateHeaderSummary(activeCount = null) {
+      const count = activeCount !== null ? activeCount : [...app.subjects.values()].filter((s) => s.active).length;
+      const room = getActiveRoom();
+      headerSummaryText.textContent = `${room ? room.name : 'Cuarto 1'} • ${count} ${count === 1 ? 'cuerpo' : 'cuerpos'} • ${app.devices.size} BLE`;
+      drawerCountBadge.textContent = String(app.devices.size);
+    }
+
+    function refreshEcgChannelTabs() {
+      const container = document.getElementById('ecgChannelTabs');
+      container.innerHTML = '';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className =
+        app.ecgSelectedChannel === 'all'
+          ? 'ecg-tab-btn px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold bg-[#00f0ff]/25 text-[#00f0ff] border border-[#00f0ff]/60'
+          : 'ecg-tab-btn px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold bg-slate-900 text-slate-400 border border-slate-700';
+      allBtn.textContent = 'TODOS';
+      allBtn.addEventListener('click', () => { app.ecgSelectedChannel = 'all'; refreshEcgChannelTabs(); });
+      container.appendChild(allBtn);
+
+      for (const sub of app.subjects.values()) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isSel = String(app.ecgSelectedChannel) === String(sub.id);
+        btn.className = isSel
+          ? 'ecg-tab-btn px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold bg-slate-800 text-white border'
+          : 'ecg-tab-btn px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold bg-slate-900 text-slate-400 border border-slate-700';
+        btn.textContent = `#0${sub.id}`;
+        btn.addEventListener('click', () => { app.ecgSelectedChannel = sub.id; refreshEcgChannelTabs(); });
+        container.appendChild(btn);
+      }
+    }
+
+    function updateSelectedSubjectBar() {
+      const bar = document.getElementById('selectedSubjectBar');
+      if (!app.selectedSubjectId || !app.subjects.has(app.selectedSubjectId)) {
+        bar.classList.add('hidden');
+        return;
+      }
+      const sub = app.subjects.get(app.selectedSubjectId);
+      const linkedDev = sub.linkedDeviceId ? app.devices.get(sub.linkedDeviceId) : null;
+      bar.classList.remove('hidden');
+      document.getElementById('selBarCode').textContent = sub.code;
+
+      const nameInput = document.getElementById('selBarNameInput');
+      if (document.activeElement !== nameInput) nameInput.value = sub.name;
+
+      document.getElementById('selBarBleTag').textContent = linkedDev
+        ? `⌚ ${linkedDev.name}`
+        : '⌚ Sin brazalete';
+
+      const otBtn = document.getElementById('btnSelToggleOt');
+      otBtn.textContent = sub.otUpdated ? '🟢 OT: Actualizada' : '🟠 OT: Desactualizada';
+      otBtn.className = sub.otUpdated
+        ? 'hud-btn px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-mono text-[11px] font-bold'
+        : 'hud-btn px-2.5 py-1.5 rounded-xl bg-amber-500/25 border border-amber-400/70 text-amber-200 font-mono text-[11px] font-bold';
+
+      const docsBtn = document.getElementById('btnSelToggleDocs');
+      docsBtn.textContent = sub.docsUpdated ? '🟢 Docs: En Regla' : '🟠 Docs: Vencida';
+      docsBtn.className = sub.docsUpdated
+        ? 'hud-btn px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 font-mono text-[11px] font-bold'
+        : 'hud-btn px-2.5 py-1.5 rounded-xl bg-amber-500/25 border border-amber-400/70 text-amber-200 font-mono text-[11px] font-bold';
+
+      const lockText = document.getElementById('btnSelLockText');
+      lockText.textContent = sub.identityLocked ? '🔒 Bloqueado' : '🔒 Bloquear Re-ID';
+    }
+
+    document.getElementById('selBarNameInput').addEventListener('input', (e) => {
+      if (!app.selectedSubjectId) return;
+      const sub = app.subjects.get(app.selectedSubjectId);
+      if (sub) { sub.name = e.target.value.trim() || `Sujeto 0${sub.id}`; renderDrawerContent(); }
+    });
+
+    document.getElementById('btnSelToggleOt').addEventListener('click', () => {
+      if (!app.selectedSubjectId) return;
+      const sub = app.subjects.get(app.selectedSubjectId);
+      if (sub) {
+        sub.otUpdated = !sub.otUpdated;
+        if (sub.otUpdated) sub.otPermit = getActiveRoom()?.requiredOt || sub.otPermit;
+        evaluateSubjectSeverity(sub);
+        updateSelectedSubjectBar();
+        syncSubjectToFirebase(sub);
+      }
+    });
+
+    document.getElementById('btnSelToggleDocs').addEventListener('click', () => {
+      if (!app.selectedSubjectId) return;
+      const sub = app.subjects.get(app.selectedSubjectId);
+      if (sub) {
+        sub.docsUpdated = !sub.docsUpdated;
+        evaluateSubjectSeverity(sub);
+        updateSelectedSubjectBar();
+        syncSubjectToFirebase(sub);
+      }
+    });
+
+    document.getElementById('btnSelLockIdentity').addEventListener('click', () => {
+      if (app.selectedSubjectId) toggleSubjectIdentityLock(app.selectedSubjectId);
+    });
+
+    document.getElementById('btnSelFocus4Cards').addEventListener('click', () => {
+      app.forceFourCardFocus = !app.forceFourCardFocus;
+      updateSelectedSubjectBar();
+    });
+
+    document.getElementById('btnSelToggleManDown').addEventListener('click', () => {
+      if (!app.selectedSubjectId) return;
+      const sub = app.subjects.get(app.selectedSubjectId);
+      if (sub) setSubjectManDown(sub, !sub.manDown, 'Activación manual desde HUD');
+    });
+
+    document.getElementById('btnSelLinkBle').addEventListener('click', () => {
+      if (app.selectedSubjectId) connectNewBleDevice(app.selectedSubjectId);
+    });
+
+    document.getElementById('btnCloseSelBar').addEventListener('click', () => {
+      app.selectedSubjectId = null;
+      app.forceFourCardFocus = false;
+      updateSelectedSubjectBar();
+    });
+
+    // Interruptor Auto-Caída IA
+    document.getElementById('btnToggleAutoFall').addEventListener('click', (e) => {
+      app.autoFallDetectionEnabled = !app.autoFallDetectionEnabled;
+      const btn = e.currentTarget;
+      if (app.autoFallDetectionEnabled) {
+        btn.textContent = 'Auto-Caída IA: ON';
+        btn.className = 'hud-btn min-h-[42px] px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 text-[10px] sm:text-xs font-mono font-bold shrink-0';
+        showToast('Detección automática de caída activada', 'info');
+      } else {
+        btn.textContent = 'Auto-Caída IA: OFF';
+        btn.className = 'hud-btn min-h-[42px] px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-600 text-slate-300 text-[10px] sm:text-xs font-mono font-bold shrink-0';
+        showToast('Auto-Caída IA pausada (ideal para trabajo sentado en mesa)', 'warning');
+      }
+    });
+
+    document.getElementById('btnSimManDown').addEventListener('click', (e) => {
+      if (!app.demoMode && !app.manualAnchor) setDemoMode(true);
+      const targetId = app.demoMode && app.demoCount >= 2 ? 2 : 1;
+      const targetSub = getOrCreateSubject(targetId);
+      const nextState = !targetSub.manDown;
+      setSubjectManDown(targetSub, nextState, 'Simulación silueta de Hombre Caído');
+      e.currentTarget.className = nextState
+        ? 'hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-extrabold bg-rose-600 text-white shrink-0'
+        : 'hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 shrink-0';
+    });
+
+    document.getElementById('btnAcknowledgeManDown').addEventListener('click', () => {
+      for (const s of app.subjects.values()) { if (s.manDown) setSubjectManDown(s, false); }
+      document.getElementById('btnSimManDown').className =
+        'hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 shrink-0';
+      showToast('Alerta de Hombre Caído atendida', 'success');
+    });
+
+    // =========================================================================
+    // 10. EVENTOS PESTAÑA 2 (EMISOR), PESTAÑA 3 (MONITOR) Y PESTAÑA 4 (BITÁCORA)
+    // =========================================================================
+    const emBpmRange = document.getElementById('emBpmRange');
+    const emSpo2Range = document.getElementById('emSpo2Range');
+    const emTempRange = document.getElementById('emTempRange');
+
+    emBpmRange.addEventListener('input', () => { document.getElementById('emBpmVal').textContent = `${emBpmRange.value} BPM`; });
+    emSpo2Range.addEventListener('input', () => { document.getElementById('emSpo2Val').textContent = `${emSpo2Range.value} %`; });
+    emTempRange.addEventListener('input', () => { document.getElementById('emTempVal').textContent = `${Number(emTempRange.value).toFixed(1)} °C`; });
+
+    document.getElementById('btnSendEmitterTelemetry').addEventListener('click', () => {
+      const subId = parseInt(document.getElementById('emSubjectSelect').value, 10) || 1;
+      const roomId = document.getElementById('emRoomAssignSelect').value || app.activeRoomId;
+      const permit = document.getElementById('emPermitSelect').value;
+      const otUpdated = document.getElementById('emOtStatusSelect').value === 'true';
+      const docsUpdated = document.getElementById('emDocsStatusSelect').value === 'true';
+      const bpm = parseInt(emBpmRange.value, 10);
+      const spo2 = parseInt(emSpo2Range.value, 10);
+      const temp = parseFloat(emTempRange.value);
+
+      const sub = getOrCreateSubject(subId);
+      sub.assignedRoomId = roomId;
+      sub.otPermit = permit;
+      sub.otUpdated = otUpdated;
+      sub.docsUpdated = docsUpdated;
+      sub.bpm = bpm;
+      sub.targetBpm = bpm;
+      sub.rrMs = Math.round(60000 / Math.max(35, bpm));
+      sub.spo2 = spo2;
+      sub.targetSpo2 = spo2;
+      sub.temp = temp;
+      sub.targetTemp = temp;
+      evaluateSubjectSeverity(sub);
+
+      syncSubjectToFirebase(sub);
+      addAuditLog('TELEMETRIA_OT', `${sub.code} (${sub.name})`, `OT: ${permit} | ${bpm} BPM`);
+      document.getElementById('emitterStatusFeedback').textContent = `Actualizado ${sub.code} -> ${sub.diagnosis}`;
+      showToast(`${sub.code}: ${sub.diagnosis}`, sub.severity === 'normal' ? 'success' : 'warning');
+    });
+
+    document.getElementById('btnTriggerEmitterManDown').addEventListener('click', () => {
+      const subId = parseInt(document.getElementById('emSubjectSelect').value, 10) || 1;
+      setSubjectManDown(getOrCreateSubject(subId), true, 'Botón SOS desde Emisor Móvil');
+      switchMainTab('visor');
+    });
+
+    document.getElementById('btnEnableAccelerometer').addEventListener('click', () => {
+      if (typeof DeviceMotionEvent !== 'undefined') {
+        window.addEventListener('devicemotion', (e) => {
+          const acc = e.accelerationIncludingGravity;
+          if (!acc) return;
+          if (Math.sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z) > 26) {
+            const subId = parseInt(document.getElementById('emSubjectSelect').value, 10) || 1;
+            setSubjectManDown(getOrCreateSubject(subId), true, 'Impacto > 2.6G en acelerómetro móvil');
+          }
+        });
+        showToast('Acelerómetro operativo activado', 'success');
+      }
+    });
+
+    document.getElementById('btnResetAllVitals').addEventListener('click', () => {
+      const room = getActiveRoom();
+      for (const s of app.subjects.values()) {
+        s.manDown = false;
+        s.horizontalFrames = 0;
+        s.posture = 'OPERATIVO';
+        s.dwellSec = 0;
+        s.otUpdated = true;
+        s.docsUpdated = true;
+        if (room) s.otPermit = room.requiredOt;
+        s.targetBpm = 76;
+        s.targetSpo2 = 98;
+        s.targetTemp = 36.6;
+        evaluateSubjectSeverity(s);
+      }
+      manDownAlertBanner.classList.add('hidden');
+      refreshMonitorDashboard();
+      showToast('Turno restablecido', 'success');
+    });
+
+    function refreshMonitorDashboard() {
+      const allSubs = [...app.subjects.values()];
+      const greenCount = allSubs.filter((s) => s.severity === 'normal').length;
+      const orangeCount = allSubs.filter((s) => s.severity === 'warning').length;
+      const redCount = allSubs.filter((s) => s.severity === 'critical').length;
+      const activeRoom = getActiveRoom();
+
+      document.getElementById('kpiRoomsCount').textContent = String(app.rooms.length);
+      document.getElementById('kpiZoneSub').textContent = activeRoom ? activeRoom.name : 'Cuarto 1';
+      document.getElementById('kpiGreenCount').textContent = String(greenCount);
+      document.getElementById('kpiOrangeCount').textContent = String(orangeCount);
+      document.getElementById('kpiRedCount').textContent = String(redCount);
+
+      const roomsGrid = document.getElementById('monitorRoomsGrid');
+      roomsGrid.innerHTML = app.rooms
+        .map((r) => {
+          const isCurrent = r.id === app.activeRoomId;
+          const roomSubs = allSubs.filter((s) => (s.assignedRoomId || app.rooms[0].id) === r.id);
+          const hasOrange = roomSubs.some((s) => s.severity === 'warning');
+          const hasRed = roomSubs.some((s) => s.severity === 'critical');
+          const borderCls = hasRed ? 'border-rose-500' : hasOrange ? 'border-amber-400' : 'border-emerald-500/60';
+
+          return `
+            <div class="p-3.5 rounded-2xl bg-slate-950/90 border ${borderCls} flex flex-col justify-between gap-2.5">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-xs font-extrabold text-white">${r.name}</span>
+                  <span class="px-2 py-0.5 rounded text-[9px] font-mono ${isCurrent ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-slate-300'}">
+                    ${isCurrent ? 'EN VIVO' : 'EN ESPERA'}
+                  </span>
+                </div>
+                <p class="font-mono text-[11px] text-slate-400 mt-1">
+                  Cámara: <span class="text-cyan-300">${r.cameraType}</span> • Req: <span class="text-emerald-300">${r.requiredOt}</span>
+                </p>
+              </div>
+              <button type="button" onclick="window.__switchToRoomAndVisor('${r.id}')" class="hud-btn w-full py-2 rounded-xl bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 border border-[#00f0ff]/50 font-mono text-xs font-bold text-[#00f0ff]">
+                Ver Cámara en Visor AR
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+
+      const tbody = document.getElementById('monitorTableBody');
+      tbody.innerHTML = allSubs
+        .map((s) => {
+          const roomObj = app.rooms.find((r) => r.id === s.assignedRoomId) || activeRoom;
+          const dev = s.linkedDeviceId ? app.devices.get(s.linkedDeviceId) : null;
+          const badgeCls =
+            s.severity === 'critical'
+              ? 'bg-rose-500/20 text-rose-300 border-rose-500/50'
+              : s.severity === 'warning'
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+              : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50';
+
+          return `
+            <tr class="hover:bg-slate-900/60">
+              <td class="py-2.5 px-3 font-bold text-white">${s.code} · ${s.name}</td>
+              <td class="py-2.5 px-3 text-cyan-300">${dev ? `⌚ ${dev.name}` : '—'}</td>
+              <td class="py-2.5 px-3 text-slate-300">${roomObj ? roomObj.name : 'Cuarto 1'}</td>
+              <td class="py-2.5 px-3">${s.otPermit}</td>
+              <td class="py-2.5 px-3">
+                <button type="button" onclick="window.__toggleSubOtFromTable(${s.id})" class="px-2 py-0.5 rounded font-mono text-[10px] font-bold ${s.otUpdated ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/25 text-amber-300'}">
+                  ${s.otUpdated ? '🟢 ACTUALIZADA' : '🟠 DESACTUALIZADA'}
+                </button>
+              </td>
+              <td class="py-2.5 px-3">
+                <button type="button" onclick="window.__toggleSubDocsFromTable(${s.id})" class="px-2 py-0.5 rounded font-mono text-[10px] font-bold ${s.docsUpdated ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/25 text-amber-300'}">
+                  ${s.docsUpdated ? '🟢 EN REGLA' : '🟠 VENCIDA'}
+                </button>
+              </td>
+              <td class="py-2.5 px-3 text-slate-300">${Math.round(s.bpm)} BPM · ${s.spo2}%</td>
+              <td class="py-2.5 px-3">
+                <span class="px-2 py-1 rounded-lg border text-[10px] font-extrabold ${badgeCls}">
+                  ${s.diagnosis}
+                </span>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    window.__switchToRoomAndVisor = (roomId) => { switchMainTab('visor'); activateRoom(roomId); };
+    window.__toggleSubOtFromTable = (subId) => {
+      const s = app.subjects.get(subId);
+      if (!s) return;
+      s.otUpdated = !s.otUpdated;
+      if (s.otUpdated) s.otPermit = getActiveRoom()?.requiredOt || s.otPermit;
+      evaluateSubjectSeverity(s);
+      refreshMonitorDashboard();
+      renderDrawerContent();
+      syncSubjectToFirebase(s);
+    };
+    window.__toggleSubDocsFromTable = (subId) => {
+      const s = app.subjects.get(subId);
+      if (!s) return;
+      s.docsUpdated = !s.docsUpdated;
+      evaluateSubjectSeverity(s);
+      refreshMonitorDashboard();
+      renderDrawerContent();
+      syncSubjectToFirebase(s);
+    };
+
+    // Bitácora con deduplicación (evita inundación de mensajes repetidos)
+    function addAuditLog(type, actor, detail) {
+      const key = `${type}_${actor}`;
+      const now = performance.now();
+      if (app.lastLogByKey.has(key) && now - app.lastLogByKey.get(key) < 3000) return;
+      app.lastLogByKey.set(key, now);
+
+      const room = getActiveRoom();
+      const entry = {
+        time: new Date().toLocaleTimeString('es-MX'),
+        type,
+        zone: room ? room.name : 'Cuarto 1',
+        actor,
+        detail,
+      };
+      app.auditLogs.unshift(entry);
+      if (app.auditLogs.length > 50) app.auditLogs.pop();
+
+      document.getElementById('logCount').textContent = String(app.auditLogs.length);
+      if (app.activeTab === 'bitacora') renderAuditTable();
+      if (firebaseConnected && db) push(ref(db, 'cjr_safeops/audit_logs'), entry);
+    }
+
+    function renderAuditTable() {
+      document.getElementById('auditLogTableBody').innerHTML = app.auditLogs
+        .map(
+          (l) => `
+          <tr>
+            <td class="py-2 px-3 text-slate-400">${l.time}</td>
+            <td class="py-2 px-3 font-bold text-cyan-300">${l.type}</td>
+            <td class="py-2 px-3 text-slate-300">${l.zone}</td>
+            <td class="py-2 px-3 text-white">${l.actor}</td>
+            <td class="py-2 px-3 text-slate-300">${l.detail}</td>
+          </tr>
+        `
+        )
+        .join('');
+    }
+
+    function renderEvidenceGallery() {
+      const grid = document.getElementById('evidenceGalleryGrid');
+      if (app.evidences.length === 0) return;
+      grid.innerHTML = app.evidences
+        .map(
+          (ev) => `
+          <div class="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+            <img src="${ev.dataUrl}" alt="${ev.folio}" class="w-full h-40 object-cover block" />
+            <div class="p-3 font-mono text-[11px] text-slate-300">
+              <div class="font-bold text-[#00f0ff]">${ev.folio}</div>
+              <div>${ev.zone}</div>
+              <div class="text-slate-500 mt-0.5">${ev.timestamp}</div>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    document.getElementById('btnClearLogs').addEventListener('click', () => {
+      app.auditLogs = [];
+      app.lastLogByKey.clear();
+      document.getElementById('logCount').textContent = '0';
+      renderAuditTable();
+    });
+
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      const headers = ['Hora,Evento,Cuarto,Sujeto,Detalle'];
+      const rows = app.auditLogs.map((l) => `"${l.time}","${l.type}","${l.zone}","${l.actor}","${l.detail}"`);
+      const csv = 'data:text/csv;charset=utf-8,' + [headers, ...rows].join('\n');
+      const a = document.createElement('a');
+      a.href = encodeURI(csv);
+      a.download = `BioVision_SafeOps_${Date.now()}.csv`;
+      a.click();
+    });
+
+    // =========================================================================
+    // 11. FIREBASE REALTIME DATABASE
+    // =========================================================================
+    function initFirebase() {
+      const badge = document.getElementById('firebaseBadge');
+      let cfg = null;
+      const saved = localStorage.getItem('cjr_safeops_firebase_cfg');
+      if (saved) {
+        try { cfg = JSON.parse(saved); } catch (e) {}
+      } else if (DEFAULT_FIREBASE_CONFIG.databaseURL && DEFAULT_FIREBASE_CONFIG.apiKey) {
+        cfg = DEFAULT_FIREBASE_CONFIG;
+      }
+
+      if (!cfg || !cfg.databaseURL) {
+        badge.textContent = 'FIREBASE: LOCAL';
+        return;
+      }
+
+      try {
+        const fbApp = initializeApp(cfg);
+        db = getDatabase(fbApp);
+        firebaseConnected = true;
+        badge.textContent = 'FIREBASE: VIVO';
+        badge.className = 'hud-btn hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 font-mono text-[10px] sm:text-xs font-bold';
+
+        onValue(ref(db, 'cjr_safeops/subjects'), (snap) => {
+          const data = snap.val();
+          if (!data) return;
+          Object.entries(data).forEach(([key, val]) => {
+            const id = Number(key.replace('sub_', ''));
+            if (!id) return;
+            const sub = getOrCreateSubject(id);
+            if (typeof val.bpm === 'number') { sub.bpm = val.bpm; sub.targetBpm = val.bpm; }
+            if (typeof val.spo2 === 'number') { sub.spo2 = val.spo2; sub.targetSpo2 = val.spo2; }
+            if (typeof val.temp === 'number') { sub.temp = val.temp; sub.targetTemp = val.temp; }
+            if (val.otPermit) sub.otPermit = val.otPermit;
+            if (typeof val.otUpdated === 'boolean') sub.otUpdated = val.otUpdated;
+            if (typeof val.docsUpdated === 'boolean') sub.docsUpdated = val.docsUpdated;
+            if (typeof val.manDown === 'boolean' && val.manDown !== sub.manDown) {
+              setSubjectManDown(sub, val.manDown, 'Sincronización Firebase');
+            }
+            evaluateSubjectSeverity(sub);
+          });
+        });
+
+        const logsQ = query(ref(db, 'cjr_safeops/audit_logs'), limitToLast(30));
+        onValue(logsQ, (snap) => {
+          const data = snap.val();
+          if (data) {
+            app.auditLogs = Object.values(data).reverse();
+            document.getElementById('logCount').textContent = String(app.auditLogs.length);
+            if (app.activeTab === 'bitacora') renderAuditTable();
+          }
+        });
+      } catch (err) {
+        badge.textContent = 'FIREBASE: ERROR';
+      }
+    }
+
+    function syncSubjectToFirebase(sub) {
+      if (!firebaseConnected || !db) return;
+      update(ref(db, `cjr_safeops/subjects/sub_${sub.id}`), {
+        name: sub.name,
+        assignedRoomId: sub.assignedRoomId,
+        bpm: Math.round(sub.bpm),
+        spo2: sub.spo2,
+        temp: Number(sub.temp.toFixed(1)),
+        otPermit: sub.otPermit,
+        otUpdated: sub.otUpdated,
+        docsUpdated: sub.docsUpdated,
+        manDown: sub.manDown,
+        diagnosis: sub.diagnosis,
+      });
+    }
+
+    document.getElementById('firebaseBadge').addEventListener('click', () => {
+      const existing = localStorage.getItem('cjr_safeops_firebase_cfg');
+      if (existing) document.getElementById('firebaseConfigInput').value = existing;
+      const modal = document.getElementById('firebaseModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    });
+
+    document.getElementById('btnCloseFirebaseModal').addEventListener('click', () => {
+      const modal = document.getElementById('firebaseModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    });
+
+    document.getElementById('btnSaveFirebase').addEventListener('click', () => {
+      try {
+        const parsed = JSON.parse(document.getElementById('firebaseConfigInput').value.trim());
+        if (!parsed.databaseURL || !parsed.apiKey) return;
+        localStorage.setItem('cjr_safeops_firebase_cfg', JSON.stringify(parsed));
+        location.reload();
+      } catch (e) {
+        showToast('JSON inválido', 'error');
+      }
+    });
+
+    document.getElementById('btnResetFirebase').addEventListener('click', () => {
+      localStorage.removeItem('cjr_safeops_firebase_cfg');
+      location.reload();
+    });
+
+    // =========================================================================
+    // 12. CAJÓN LATERAL SUJETOS & BLE
+    // =========================================================================
+    const subjectsDrawer = document.getElementById('subjectsDrawer');
+    function openDrawer() { renderDrawerContent(); subjectsDrawer.classList.remove('hidden'); }
+    function closeDrawer() { subjectsDrawer.classList.add('hidden'); }
+
+    function renderDrawerContent() {
+      const devList = document.getElementById('drawerDevicesList');
+      const subList = document.getElementById('drawerSubjectsList');
+
+      devList.innerHTML = '';
+      if (app.devices.size === 0) {
+        devList.innerHTML = `
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 font-mono text-xs text-slate-400 text-center">
+            Ningún brazalete BLE conectado aún. Presiona "+ Conectar Brazalete BLE".
+          </div>
+        `;
+      } else {
+        for (const dev of app.devices.values()) {
+          const item = document.createElement('div');
+          item.className = 'p-3 rounded-xl bg-slate-950/90 border border-cyan-500/40 flex items-center justify-between gap-2';
+          const ownerSub = dev.assignedSubjectId ? app.subjects.get(dev.assignedSubjectId) : null;
+          const ownerLabel = ownerSub ? `${ownerSub.code} (${ownerSub.name})` : 'Sin asignar';
+
+          item.innerHTML = `
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[9px] font-bold">${dev.type}</span>
+                <span class="font-mono text-xs font-bold text-white truncate">⌚ ${dev.name}</span>
+              </div>
+              <p class="font-mono text-[10px] text-slate-400 mt-0.5">
+                Persona: <strong class="text-cyan-300">${ownerLabel}</strong>
+              </p>
+            </div>
+          `;
+
+          const btnGroup = document.createElement('div');
+          btnGroup.className = 'flex items-center gap-1 shrink-0';
+
+          const btnGesture = document.createElement('button');
+          btnGesture.type = 'button';
+          btnGesture.className = 'px-2 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 font-mono text-[10px] font-bold text-cyan-200';
+          btnGesture.textContent = '✋ Cámara';
+          btnGesture.addEventListener('click', () => startGesturePairingMode(dev.id));
+
+          const btnDisc = document.createElement('button');
+          btnDisc.type = 'button';
+          btnDisc.className = 'px-2 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 font-mono text-[10px] font-bold text-rose-300';
+          btnDisc.textContent = '✕';
+          btnDisc.addEventListener('click', () => disconnectDevice(dev.id));
+
+          btnGroup.appendChild(btnGesture);
+          btnGroup.appendChild(btnDisc);
+          item.appendChild(btnGroup);
+          devList.appendChild(item);
+        }
+      }
+
+      subList.innerHTML = '';
+      for (const sub of app.subjects.values()) {
+        const theme = SEVERITY_THEMES[sub.severity];
+        const linkedDev = sub.linkedDeviceId ? app.devices.get(sub.linkedDeviceId) : null;
+        const thumbSrc = sub.identityLocked && sub.lockedFaceThumbnailUrl ? sub.lockedFaceThumbnailUrl : sub.faceThumbnailUrl;
+
+        const card = document.createElement('div');
+        card.className = 'p-3.5 rounded-2xl bg-slate-950/90 border flex flex-col gap-2.5';
+        card.style.borderColor = theme.primary;
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between gap-2';
+
+        const leftBox = document.createElement('div');
+        leftBox.className = 'flex items-center gap-2.5 min-w-0 flex-1';
+
+        const avatar = document.createElement('div');
+        avatar.className = 'w-10 h-10 rounded-xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0';
+        avatar.innerHTML = thumbSrc
+          ? `<img src="${thumbSrc}" alt="Rostro" class="w-full h-full object-cover" />`
+          : `<span class="font-mono text-[9px] text-slate-500">ROSTRO</span>`;
+
+        const infoCol = document.createElement('div');
+        infoCol.className = 'min-w-0 flex-1 flex flex-col gap-1';
+        infoCol.innerHTML = `
+          <div class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${sub.outfitColorHex}"></span>
+            <span class="font-mono font-extrabold text-xs text-white">${sub.code}</span>
+            <span class="font-mono text-[10px] font-bold" style="color:${theme.primary}">• ${sub.diagnosis}</span>
+          </div>
+        `;
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.value = sub.name;
+        nameInput.className = 'w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-xs text-white';
+        nameInput.addEventListener('input', (e) => {
+          sub.name = e.target.value.trim() || `Sujeto 0${sub.id}`;
+          updateSelectedSubjectBar();
+        });
+
+        infoCol.appendChild(nameInput);
+        leftBox.appendChild(avatar);
+        leftBox.appendChild(infoCol);
+
+        const vitalsCol = document.createElement('div');
+        vitalsCol.className = 'text-right font-mono shrink-0';
+        vitalsCol.innerHTML = `
+          <div class="text-xs font-extrabold text-white">${Math.round(sub.bpm)} BPM</div>
+          <div class="text-[10px] text-slate-400">${sub.otPermit}</div>
+        `;
+
+        topRow.appendChild(leftBox);
+        topRow.appendChild(vitalsCol);
+
+        const bleRow = document.createElement('div');
+        bleRow.className = 'flex items-center gap-1.5';
+
+        const bleSelect = document.createElement('select');
+        bleSelect.className = 'flex-1 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-cyan-200';
+
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = '⌚ Sin brazalete (Simulado)';
+        if (!linkedDev) noneOpt.selected = true;
+        bleSelect.appendChild(noneOpt);
+
+        for (const d of app.devices.values()) {
+          const opt = document.createElement('option');
+          opt.value = d.id;
+          opt.textContent = `⌚ ${d.name}`;
+          if (linkedDev && linkedDev.id === d.id) opt.selected = true;
+          bleSelect.appendChild(opt);
+        }
+        bleSelect.addEventListener('change', () => assignDeviceToSubject(bleSelect.value || null, sub.id));
+
+        const btnNewBleForSub = document.createElement('button');
+        btnNewBleForSub.type = 'button';
+        btnNewBleForSub.className = 'hud-btn px-2 py-1.5 rounded-lg bg-[#00f0ff]/20 border border-[#00f0ff]/50 font-mono text-[10px] font-bold text-[#00f0ff] shrink-0';
+        btnNewBleForSub.textContent = '+ BLE';
+        btnNewBleForSub.addEventListener('click', () => connectNewBleDevice(sub.id));
+
+        const btnLock = document.createElement('button');
+        btnLock.type = 'button';
+        btnLock.className = sub.identityLocked
+          ? 'hud-btn px-2 py-1.5 rounded-lg bg-emerald-500 text-[#030712] font-mono text-[10px] font-extrabold shrink-0'
+          : 'hud-btn px-2 py-1.5 rounded-lg bg-slate-800 border border-emerald-500/50 text-emerald-300 font-mono text-[10px] font-bold shrink-0';
+        btnLock.textContent = sub.identityLocked ? '🔒 Fijado' : '🔒 Fijar Cámara';
+        btnLock.addEventListener('click', () => toggleSubjectIdentityLock(sub.id));
+
+        bleRow.appendChild(bleSelect);
+        bleRow.appendChild(btnNewBleForSub);
+        bleRow.appendChild(btnLock);
+
+        const otRow = document.createElement('div');
+        otRow.className = 'grid grid-cols-2 gap-2';
+        otRow.innerHTML = `
+          <button type="button" onclick="window.__toggleSubOtFromTable(${sub.id})" class="py-1.5 px-2 rounded-lg font-mono text-[10px] font-bold ${sub.otUpdated ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-amber-500/25 text-amber-300 border border-amber-500/50'}">
+            ${sub.otUpdated ? '🟢 OT Actualizada' : '🟠 OT Desactualizada'}
+          </button>
+          <button type="button" onclick="window.__toggleSubDocsFromTable(${sub.id})" class="py-1.5 px-2 rounded-lg font-mono text-[10px] font-bold ${sub.docsUpdated ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-amber-500/25 text-amber-300 border border-amber-500/50'}">
+            ${sub.docsUpdated ? '🟢 Docs En Regla' : '🟠 Docs Vencidas'}
+          </button>
+        `;
+
+        card.appendChild(topRow);
+        card.appendChild(bleRow);
+        card.appendChild(otRow);
+        subList.appendChild(card);
+      }
+    }
+
+    document.getElementById('btnOpenDrawer').addEventListener('click', openDrawer);
+    document.getElementById('btnCloseDrawer').addEventListener('click', closeDrawer);
+    document.getElementById('drawerBackdrop').addEventListener('click', closeDrawer);
+    document.getElementById('btnDrawerAddBle').addEventListener('click', () => connectNewBleDevice(null));
+    document.getElementById('btnStartGesturePair').addEventListener('click', () => startGesturePairingMode(null));
+    document.getElementById('btnAddSubjectSlot').addEventListener('click', () => {
+      const nextId = app.subjects.size + 1;
+      if (nextId <= 6) { getOrCreateSubject(nextId); renderDrawerContent(); }
+    });
+
+    document.getElementById('btnFlipCamera').addEventListener('click', () => {
+      if (app.demoMode) setDemoMode(false);
+      if (app.wifiStreamActive) disconnectWifiStream(false);
+      app.facingMode = app.facingMode === 'environment' ? 'user' : 'environment';
+      startCamera();
+    });
+
+    document.getElementById('btnToggleDemoMode').addEventListener('click', () => setDemoMode(!app.demoMode));
+
+    document.querySelectorAll('.demo-count-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        app.demoCount = parseInt(btn.dataset.demoCount, 10);
+        document.querySelectorAll('.demo-count-btn').forEach((b) => {
+          const active = parseInt(b.dataset.demoCount, 10) === app.demoCount;
+          b.className = active
+            ? 'demo-count-btn w-6 h-7 rounded-md font-mono text-[11px] font-bold bg-emerald-500/25 text-emerald-300 border border-emerald-400/60'
+            : 'demo-count-btn w-6 h-7 rounded-md font-mono text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700';
+        });
+        if (!app.demoMode) setDemoMode(true);
+        else modelStatusBadge.textContent = `DEMO (${app.demoCount}X)`;
+      });
+    });
+
+    document.getElementById('btnSimCrossing').addEventListener('click', (e) => {
+      if (!app.demoMode) {
+        if (app.demoCount < 2) app.demoCount = 2;
+        setDemoMode(true);
+      }
+      app.demoCrossingSim = !app.demoCrossingSim;
+      e.currentTarget.className = app.demoCrossingSim
+        ? 'hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-extrabold bg-emerald-500 text-[#030712] shrink-0'
+        : 'hud-btn h-7 px-2 rounded-lg font-mono text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 shrink-0';
+    });
+
+    const btnManualAnchor = document.getElementById('btnManualAnchor');
+    btnManualAnchor.addEventListener('click', () => {
+      app.manualAnchor = !app.manualAnchor;
+      btnManualAnchor.classList.toggle('border-amber-400', app.manualAnchor);
+      btnManualAnchor.classList.toggle('bg-amber-500/20', app.manualAnchor);
+      if (!app.manualAnchor && !app.demoMode) {
+        const s1 = app.subjects.get(1);
+        if (s1) s1.active = false;
+      }
+    });
+
+    document.getElementById('btnAudioToggle').addEventListener('click', () => {
+      app.audioEnabled = !app.audioEnabled;
+      document.getElementById('iconAudioOff').classList.toggle('hidden', app.audioEnabled);
+      document.getElementById('iconAudioOn').classList.toggle('hidden', !app.audioEnabled);
+    });
+
+    const snapshotModal = document.getElementById('snapshotModal');
+    document.getElementById('btnCapture').addEventListener('click', () => {
+      try {
+        const out = document.createElement('canvas');
+        out.width = arCanvas.width;
+        out.height = arCanvas.height;
+        const oCtx = out.getContext('2d');
+        oCtx.drawImage(arCanvas, 0, 0);
+
+        const activeSubs = [...app.subjects.values()].filter((s) => s.active);
+        const nowStr = new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'medium' });
+        const folio = 'CJR-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        const room = getActiveRoom();
+
+        const w = out.width;
+        const h = out.height;
+        const topBarH = Math.max(40, Math.round(h * 0.05));
+        const lineH = Math.max(22, Math.round(h * 0.028));
+        const botBarH = Math.max(1, activeSubs.length) * lineH + 20;
+
+        oCtx.fillStyle = 'rgba(3, 7, 18, 0.90)';
+        oCtx.fillRect(0, 0, w, topBarH);
+        oCtx.fillRect(0, h - botBarH, w, botBarH);
+
+        oCtx.fillStyle = '#00f0ff';
+        oCtx.font = `800 ${Math.max(12, Math.round(topBarH * 0.34))}px "JetBrains Mono", monospace`;
+        oCtx.fillText(`CJR SAFEOPS · ${folio} · ${nowStr} · ${room ? room.name : 'Cuarto 1'}`, 18, topBarH * 0.64);
+
+        const fsRow = Math.max(11, Math.round(lineH * 0.56));
+        oCtx.font = `700 ${fsRow}px "JetBrains Mono", monospace`;
+        activeSubs.forEach((sub, idx) => {
+          oCtx.fillStyle = SEVERITY_THEMES[sub.severity].primary;
+          const devName = sub.linkedDeviceId ? app.devices.get(sub.linkedDeviceId)?.name : 'Sin BLE';
+          oCtx.fillText(
+            `${sub.code} (${sub.name}) [${devName} | ${sub.otPermit}] -> ${sub.diagnosis} | ${Math.round(sub.bpm)} BPM`,
+            18,
+            h - botBarH + 14 + idx * lineH + fsRow * 0.7
+          );
+        });
+
+        const dataUrl = out.toDataURL('image/png');
+        app.lastSnapshotUrl = dataUrl;
+        app.evidences.unshift({ folio, timestamp: nowStr, zone: room ? room.name : 'Cuarto 1', dataUrl });
+        addAuditLog('CAPTURA_PNG', 'Supervisor', `Evidencia ${folio}`);
+
+        document.getElementById('snapshotPreviewImg').src = dataUrl;
+        document.getElementById('snapshotMetaText').textContent = `${folio} · ${nowStr}`;
+        snapshotModal.classList.remove('hidden');
+        snapshotModal.classList.add('flex');
+      } catch (err) {
+        showToast('Error al capturar PNG', 'error');
+      }
+    });
+
+    document.getElementById('btnDownloadPng').addEventListener('click', () => {
+      if (!app.lastSnapshotUrl) return;
+      const a = document.createElement('a');
+      a.download = `CJR_SafeOps_${Date.now()}.png`;
+      a.href = app.lastSnapshotUrl;
+      a.click();
+    });
+
+    const closeSnap = () => { snapshotModal.classList.add('hidden'); snapshotModal.classList.remove('flex'); };
+    document.getElementById('btnCloseSnapModal').addEventListener('click', closeSnap);
+    document.getElementById('btnCloseSnapSecondary').addEventListener('click', closeSnap);
+
+    // =========================================================================
+    // 13. RELOJ EN TIEMPO REAL Y ARRANQUE
+    // =========================================================================
+    function startClockAndTicker() {
+      let tick = 0;
+      const updateClock = () => {
+        const timeStr = new Date().toLocaleTimeString('es-MX');
+        document.getElementById('liveClock').textContent = timeStr;
+        document.getElementById('miniLiveClock').textContent = timeStr;
+      };
+      updateClock();
+
+      setInterval(() => {
+        updateClock();
+        tick++;
+        for (const sub of app.subjects.values()) {
+          if (sub.active) {
+            sub.dwellSec += 1;
+            if (firebaseConnected && db && tick % 5 === 0) syncSubjectToFirebase(sub);
+          }
+        }
+        if (app.activeTab === 'monitor') refreshMonitorDashboard();
+      }, 1000);
+    }
+
+    window.addEventListener('load', () => {
+      resizeCanvases();
+      loadRooms();
+      renderRoomSwitcherTabs();
+      getOrCreateSubject(1);
+      getOrCreateSubject(2);
+      addAuditLog('INICIO_SISTEMA', 'BioVision SafeOps', 'Sistema iniciado en modo fluido');
+      initFirebase();
+      initMoveNetMultiPose();
+      refreshAvailableWebcams();
+      activateRoom(app.activeRoomId);
+      startClockAndTicker();
+      requestAnimationFrame(mainRenderLoop);
+    });
+  </script>
+</body>
+</html>
